@@ -430,10 +430,10 @@
   .msdrop-panel{position:absolute;top:100%;left:0;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;z-index:30;display:none;flex-direction:column;gap:5px;min-width:170px;max-height:min(360px, 60vh);overflow-y:auto;box-shadow:0 6px 16px rgba(0,0,0,0.4);}
   .msdrop-panel.open{display:flex;}
   .msdrop-panel label{display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;font-size:12px;color:var(--text-2);}
-  .msdrop-panel-actions{display:flex;justify-content:flex-end;gap:6px;margin:-2px -2px 6px;padding-bottom:6px;border-bottom:1px solid var(--line);}
-  .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;background:none;border:1px solid var(--line);border-radius:5px;color:var(--text-2);cursor:pointer;}
-  .msdrop-icon-btn:hover{border-color:var(--accent);color:var(--accent);}
-  .msdrop-icon-btn svg{width:13px;height:13px;}
+  .msdrop-panel-actions{display:flex;justify-content:flex-end;gap:4px;margin-bottom:4px;}
+  .msdrop-panel .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;background:none;border:none;border-radius:4px;color:var(--text-2);cursor:pointer;opacity:.7;}
+  .msdrop-panel .msdrop-icon-btn:hover{background:var(--panel-header);color:var(--accent);opacity:1;}
+  .msdrop-panel .msdrop-icon-btn svg{width:11px;height:11px;}
   /* Cursore quota a doppio estremo (richiesta Marco, 25/10) — sostituisce i
      bucket a checkbox: un range libero invece di fasce fisse. */
   .quota-slider{position:relative;width:220px;height:28px;margin:4px 2px 0;touch-action:none;}
