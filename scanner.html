@@ -604,6 +604,12 @@
       </div>
       <div class="filter-group" id="scnMercatoSquadraGroup" style="margin-bottom:6px;display:none;">
         <span class="filter-label">Mercati squadra:</span>
+        <button type="button" class="msdrop-icon-btn icon-check" onclick="scnMercatoSquadraSelectAll()" title="Seleziona tutti i mercati squadra">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l3 3 5-6"/><path d="M4 16l3 3 5-6"/><path d="M12 7h8"/><path d="M12 17h8"/></svg>
+        </button>
+        <button type="button" class="msdrop-icon-btn icon-clear" onclick="scnMercatoSquadraDeselectAll()" title="Deseleziona tutti i mercati squadra">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></svg>
+        </button>
         <label><input type="checkbox" class="scnMercatoSquadraChk" value="TIRI" checked /> Tiri</label>
         <label><input type="checkbox" class="scnMercatoSquadraChk" value="TIRI_IN_PORTA" checked /> Tiri in porta</label>
         <label><input type="checkbox" class="scnMercatoSquadraChk" value="FALLI" checked /> Falli</label>
@@ -1681,6 +1687,12 @@ function scnMercatoSelectAll(){
 }
 function scnMercatoDeselectAll(){
   document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = false; });
+}
+function scnMercatoSquadraSelectAll(){
+  document.querySelectorAll('.scnMercatoSquadraChk').forEach(chk => { chk.checked = true; });
+}
+function scnMercatoSquadraDeselectAll(){
+  document.querySelectorAll('.scnMercatoSquadraChk').forEach(chk => { chk.checked = false; });
 }
 let sortState = { key: null, dir: 1 };
 
