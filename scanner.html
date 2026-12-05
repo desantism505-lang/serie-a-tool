@@ -431,8 +431,10 @@
   .msdrop-panel.open{display:flex;}
   .msdrop-panel label{display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;font-size:12px;color:var(--text-2);}
   .msdrop-panel-actions{display:flex;justify-content:flex-end;gap:4px;margin-bottom:4px;}
-  .msdrop-panel .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;background:none;border:none;border-radius:4px;color:var(--accent);cursor:pointer;opacity:.85;}
+  .msdrop-panel .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;background:none;border:none;border-radius:4px;cursor:pointer;opacity:.85;}
   .msdrop-panel .msdrop-icon-btn:hover{background:var(--panel-header);opacity:1;}
+  .msdrop-panel .msdrop-icon-btn.icon-check{color:var(--accent);}
+  .msdrop-panel .msdrop-icon-btn.icon-clear{color:var(--muted);}
   .msdrop-panel .msdrop-icon-btn svg{width:11px;height:11px;}
   /* Cursore quota a doppio estremo (richiesta Marco, 25/10) — sostituisce i
      bucket a checkbox: un range libero invece di fasce fisse. */
@@ -1128,10 +1130,10 @@ function populateScnMatch(){
   const matches = DB.calendar.filter(r => r.Giornata === g);
   const panel = document.getElementById('scnMatchPanel');
   const actionsHtml = `<div class="msdrop-panel-actions">
-    <button type="button" class="msdrop-icon-btn" onclick="scnMatchSelectAll()" title="Seleziona tutte le gare">
+    <button type="button" class="msdrop-icon-btn icon-check" onclick="scnMatchSelectAll()" title="Seleziona tutte le gare">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l3 3 5-6"/><path d="M4 16l3 3 5-6"/><path d="M12 7h8"/><path d="M12 17h8"/></svg>
     </button>
-    <button type="button" class="msdrop-icon-btn" onclick="scnMatchDeselectAll()" title="Deseleziona tutte le gare">
+    <button type="button" class="msdrop-icon-btn icon-clear" onclick="scnMatchDeselectAll()" title="Deseleziona tutte le gare">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></svg>
     </button>
   </div>`;
