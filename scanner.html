@@ -1630,9 +1630,34 @@ function saveScanNoBook(){
   catch (e) { /* storage non disponibile: il marcatore resta solo in sessione */ }
 }
 const scanNoBook = loadScanNoBook();
+// Propagazione automatica verso le linee più basse (richiesta Marco 05/12):
+// se il book non offre una linea (es. Tiri 18,5), nella pratica non offre
+// nemmeno le linee sotto nello stesso mercato/squadra — evita di doverle
+// smarcare una per una. MA il book a volte quota linee alte non consecutive
+// (es. 20,5 e 22,5 saltando valori intermedi), quindi la propagazione si
+// ferma su qualsiasi linea più bassa che abbia già una quota inserita a mano
+// in scanQuotes: una quota reale vuol dire che il book la offre davvero, non
+// va sovrascritta come "non proposta". Propaga solo verso il basso (mai
+// verso l'alto: una linea alta non quotata non implica nulla sulle linee
+// sopra di essa) e solo quando si ATTIVA il marcatore, mai quando lo si
+// rimuove (rimuovere una X non deve "rimettere" le altre).
 function toggleScnNoBook(key){
-  scanNoBook[key] = !scanNoBook[key];
-  if (!scanNoBook[key]) delete scanNoBook[key];
+  const turningOn = !scanNoBook[key];
+  scanNoBook[key] = turningOn;
+  if (!turningOn) { delete scanNoBook[key]; saveScanNoBook(); renderScan(); return; }
+  const r = scanResults.find(row => row.type === 'squadra' && scanRowKey(row) === key);
+  if (r) {
+    scanResults
+      .filter(row => row !== r && row.type === 'squadra'
+        && row.player.Player_ID === r.player.Player_ID
+        && row.mercato === r.mercato
+        && Number(row.linea) < Number(r.linea))
+      .forEach(row => {
+        const k2 = scanRowKey(row);
+        if (scanQuotes[k2] != null) return; // quota già inserita a mano: il book la quota davvero, non toccarla
+        scanNoBook[k2] = true;
+      });
+  }
   saveScanNoBook();
   renderScan();
 }
