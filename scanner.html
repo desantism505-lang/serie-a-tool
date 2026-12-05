@@ -430,6 +430,10 @@
   .msdrop-panel{position:absolute;top:100%;left:0;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;z-index:30;display:none;flex-direction:column;gap:5px;min-width:170px;max-height:min(360px, 60vh);overflow-y:auto;box-shadow:0 6px 16px rgba(0,0,0,0.4);}
   .msdrop-panel.open{display:flex;}
   .msdrop-panel label{display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;font-size:12px;color:var(--text-2);}
+  .msdrop-panel-actions{display:flex;justify-content:flex-end;gap:6px;margin:-2px -2px 6px;padding-bottom:6px;border-bottom:1px solid var(--line);}
+  .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;background:none;border:1px solid var(--line);border-radius:5px;color:var(--text-2);cursor:pointer;}
+  .msdrop-icon-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .msdrop-icon-btn svg{width:13px;height:13px;}
   /* Cursore quota a doppio estremo (richiesta Marco, 25/10) — sostituisce i
      bucket a checkbox: un range libero invece di fasce fisse. */
   .quota-slider{position:relative;width:220px;height:28px;margin:4px 2px 0;touch-action:none;}
@@ -1123,7 +1127,15 @@ function populateScnMatch(){
   const g = Number(document.getElementById('scnGiornata').value);
   const matches = DB.calendar.filter(r => r.Giornata === g);
   const panel = document.getElementById('scnMatchPanel');
-  panel.innerHTML = matches.map(m => `<label><input type="checkbox" class="scnMatchChk" value="${m.Match_ID}" /> ${escAttr(m.Home)} – ${escAttr(m.Away)}</label>`).join('');
+  const actionsHtml = `<div class="msdrop-panel-actions">
+    <button type="button" class="msdrop-icon-btn" onclick="scnMatchSelectAll()" title="Seleziona tutte le gare">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l3 3 5-6"/><path d="M4 16l3 3 5-6"/><path d="M12 7h8"/><path d="M12 17h8"/></svg>
+    </button>
+    <button type="button" class="msdrop-icon-btn" onclick="scnMatchDeselectAll()" title="Deseleziona tutte le gare">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></svg>
+    </button>
+  </div>`;
+  panel.innerHTML = actionsHtml + matches.map(m => `<label><input type="checkbox" class="scnMatchChk" value="${m.Match_ID}" /> ${escAttr(m.Home)} – ${escAttr(m.Away)}</label>`).join('');
   panel.querySelectorAll('.scnMatchChk').forEach(chk => chk.addEventListener('change', () => {
     setScnJumpRole(null); // altra selezione di partite: il filtro ruolo di prima non ha più senso
     updateMsDropLabel('scnMatchDrop','Partite','.scnMatchChk');
@@ -1132,6 +1144,25 @@ function populateScnMatch(){
   }));
   updateMsDropLabel('scnMatchDrop','Partite','.scnMatchChk');
   renderScnRolesPanel();
+}
+// Iconcine seleziona/deseleziona tutte nel pannello Partite (richiesta Marco
+// 05/12): "tutte spuntate" e "nessuna spuntata" sono equivalenti ai fini del
+// filtro (vedi commento sopra, nessuna selezione = tutte le partite), ma
+// l'azione esplicita evita di dover clickare gara per gara su giornate con
+// tante partite.
+function scnMatchSelectAll(){
+  document.querySelectorAll('.scnMatchChk').forEach(chk => { chk.checked = true; });
+  setScnJumpRole(null);
+  updateMsDropLabel('scnMatchDrop','Partite','.scnMatchChk');
+  renderScnRolesPanel();
+  runScanGiornata();
+}
+function scnMatchDeselectAll(){
+  document.querySelectorAll('.scnMatchChk').forEach(chk => { chk.checked = false; });
+  setScnJumpRole(null);
+  updateMsDropLabel('scnMatchDrop','Partite','.scnMatchChk');
+  renderScnRolesPanel();
+  runScanGiornata();
 }
 
 // ---------------------------------------------------------------------------
