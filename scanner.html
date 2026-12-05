@@ -431,11 +431,16 @@
   .msdrop-panel.open{display:flex;}
   .msdrop-panel label{display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;font-size:12px;color:var(--text-2);}
   .msdrop-panel-actions{display:flex;justify-content:flex-end;gap:4px;margin-bottom:4px;}
-  .msdrop-panel .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;background:none;border:none;border-radius:4px;cursor:pointer;opacity:.85;}
-  .msdrop-panel .msdrop-icon-btn:hover{background:var(--panel-header);opacity:1;}
-  .msdrop-panel .msdrop-icon-btn.icon-check{color:var(--accent);}
-  .msdrop-panel .msdrop-icon-btn.icon-clear{color:var(--muted);}
-  .msdrop-panel .msdrop-icon-btn svg{width:11px;height:11px;}
+  .msdrop-panel .msdrop-icon-btn,
+  .filter-group .msdrop-icon-btn{display:flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;background:none;border:none;border-radius:4px;cursor:pointer;opacity:.85;}
+  .msdrop-panel .msdrop-icon-btn:hover,
+  .filter-group .msdrop-icon-btn:hover{background:var(--panel-header);opacity:1;}
+  .msdrop-panel .msdrop-icon-btn.icon-check,
+  .filter-group .msdrop-icon-btn.icon-check{color:var(--accent);}
+  .msdrop-panel .msdrop-icon-btn.icon-clear,
+  .filter-group .msdrop-icon-btn.icon-clear{color:var(--muted);}
+  .msdrop-panel .msdrop-icon-btn svg,
+  .filter-group .msdrop-icon-btn svg{width:11px;height:11px;}
   /* Cursore quota a doppio estremo (richiesta Marco, 25/10) — sostituisce i
      bucket a checkbox: un range libero invece di fasce fisse. */
   .quota-slider{position:relative;width:220px;height:28px;margin:4px 2px 0;touch-action:none;}
@@ -585,6 +590,12 @@
 
       <div class="filter-group" id="scnMercatoGroup" style="margin-bottom:6px;">
         <span class="filter-label">Mercati:</span>
+        <button type="button" class="msdrop-icon-btn icon-check" onclick="scnMercatoSelectAll()" title="Seleziona tutti i mercati giocatore">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l3 3 5-6"/><path d="M4 16l3 3 5-6"/><path d="M12 7h8"/><path d="M12 17h8"/></svg>
+        </button>
+        <button type="button" class="msdrop-icon-btn icon-clear" onclick="scnMercatoDeselectAll()" title="Deseleziona tutti i mercati giocatore">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></svg>
+        </button>
         <label><input type="checkbox" class="scnMercatoChk" value="TIRI" checked /> Tiri</label>
         <label><input type="checkbox" class="scnMercatoChk" value="TIRI_IN_PORTA" checked /> Tiri in porta</label>
         <label><input type="checkbox" class="scnMercatoChk" value="FALLI_COMMESSI" checked /> Falli commessi</label>
@@ -1660,6 +1671,16 @@ function toggleScnNoBook(key){
   }
   saveScanNoBook();
   renderScan();
+}
+// Iconcine seleziona/deseleziona tutti i Mercati giocatore (richiesta Marco
+// 05/12), stesso pattern di quelle sul filtro Partite. Come le checkbox
+// .scnMercatoChk stesse, non rilanciano da sole la scansione: fanno solo
+// parte dei filtri letti al click su "Scansiona".
+function scnMercatoSelectAll(){
+  document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = true; });
+}
+function scnMercatoDeselectAll(){
+  document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = false; });
 }
 let sortState = { key: null, dir: 1 };
 
