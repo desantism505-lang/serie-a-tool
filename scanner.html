@@ -2512,7 +2512,8 @@ function toggleFavorite(i){
       giornata: r.match.Giornata,
       partita: `${r.match.Home} – ${r.match.Away}`,
       giocatore: r.player.Nome_completo,
-      mercato: r.mercato, linea: r.linea, venue: r.venue,
+      mercato: (r.type === 'squadra' ? (MARKET_LABELS_SQUADRA[r.mercato] || r.mercato) : (MARKET_LABELS[r.mercato] || r.mercato)) + (r.isStima ? ' (stima Poisson, non hit-rate storico)' : ''),
+      linea: r.linea, venue: r.venue,
       mediaStag: r.mediaStag, mediaVenue: r.mediaVenue,
       // Righe squadra (r.type==='squadra'): niente avgKey/computePlayerStats
       // (quel Player_ID è fittizio) — mediaL3 non calcolato in questa prima
@@ -3151,7 +3152,7 @@ function renderScreener(){
     return `<tr>
       <td class="metricname">${r.giocatore}<div class="subtle">G${r.giornata} · ${r.partita}</div></td>
       <td>${marketLabel(r.mercato)}</td>
-      <td class="num">${lineaLabel(r.linea)}</td>
+      <td class="num">${String(r.mercato).includes('(squadra)') ? String(r.linea).replace('.', ',') : lineaLabel(r.linea)}</td>
       <td class="num">${fmt(r.mediaVenue)} <span class="subtle">(${r.venue.toLowerCase()}, N=${r.nVenue})</span></td>
       <td class="num">${fmt(r.mediaL3)}</td>
       <td>${cvBadge(r)}</td>
@@ -3257,7 +3258,7 @@ function exportFavoritesXlsx(){
       r.giocatore,
       r.venue === 'HOME' ? 'Casa' : 'Trasferta',
       marketLabel(r.mercato),
-      lineaLabel(r.linea),
+      String(r.mercato).includes('(squadra)') ? String(r.linea).replace('.', ',') : lineaLabel(r.linea),
       r.mediaVenue ?? null,
       r.nVenue ?? null,
       r.mediaL3 ?? null,
