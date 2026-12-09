@@ -203,6 +203,25 @@
   #screenerSection .fav-xls:hover:not(:disabled){border-color:var(--accent);color:var(--accent);}
   #screenerSection .fav-xls:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
   #screenerSection .fav-xls:disabled{opacity:.4;cursor:not-allowed;}
+  /* Bottone Excel del pannello Fatti salienti nello Scanner (porting da UCL,
+     09/12/2026) — stesso stile di .fav-xls ma non scoped a #screenerSection,
+     perché il pannello vive altrove nella pagina. */
+  .facts-xls-btn{
+    display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;flex:none;
+    background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;
+    cursor:pointer;font-family:'Inter',sans-serif;font-weight:600;font-size:11px;line-height:1;
+    transition:border-color .15s,color .15s;
+  }
+  .facts-xls-btn svg{width:14px;height:14px;flex:none;}
+  .facts-xls-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .facts-xls-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+  /* Il pannello Fatti salienti (renderNotableFactsPanel) è lo stesso .panel
+     di index.html, qui incorporato al posto del vecchio "Ruoli contro
+     l'avversario": azzera il suo margin-top per non avere doppio spazio, e
+     nasconde la legenda finale (Rank provvisori/Rank:/Metriche:) per
+     occupare meno spazio nello Scanner — resta invariata in index.html. */
+  #scnRolesPanel .panel{margin-top:0;}
+  #scnRolesPanel .panel .body:last-of-type{display:none;}
   /* Barra filtri Preferiti: una sola riga, controlli compatti */
   #scrFilterPanel{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;margin-bottom:12px;padding:8px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;}
   #scrFilterPanel .fav-fi{width:15px;height:15px;flex:none;color:var(--accent-dim);margin:0 3px 0 1px;}
@@ -719,10 +738,7 @@
       </div>
 
       <div style="margin:18px 0 14px;padding-top:14px;border-top:1px solid var(--line);">
-        <button type="button" class="msdrop-btn" id="scnRolesToggleBtn" onclick="toggleScnRolesPanel()" style="width:100%;text-align:left;display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--panel-header);border-radius:8px;border:none;cursor:pointer;">
-          <span id="scnRolesToggleArrow">▸</span> Ruoli contro l'avversario (venue) — dove è scoperto l'avversario della partita selezionata
-        </button>
-        <div id="scnRolesPanel" style="display:none;margin-top:6px;padding:12px 14px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;"></div>
+        <div id="scnRolesPanel"></div>
       </div>
 
       <div style="overflow-x:auto;">
@@ -964,11 +980,16 @@ function loadWorkbook(wb){
   const calendar = calendarRaw.map(r => ({ ...r, Data: toISO(r.Data) }));
   const matchLogRaw = sheetToRows(wb, 'MATCH_LOG').filter(r => r.Match_ID);
   const matchLog = matchLogRaw.map(r => ({ ...r, Data: toISO(r.Data) }));
+  // Foglio ARBITRI (porting del pannello Fatti salienti da UCL, 09/12/2026):
+  // senza questo lo Scanner non ha alcun dato arbitro e il fatto 'Arbitro'
+  // del pannello sarebbe sempre vuoto (DB.arbitri era assente prima d'ora).
+  const arbitri = sheetToRows(wb, 'ARBITRI').filter(r => r.Match_ID);
 
   DB = {
     rosters,
     calendar,
     matchLog: buildIndexes(matchLog),
+    arbitri,
   };
   document.getElementById('dataStatus').textContent =
     `${rosters.length} giocatori · ${calendar.length} partite · ${matchLog.length} presenze`;
@@ -980,10 +1001,12 @@ function loadFromJSON(D){
   const rosters = D.rosters.filter(r => r.Player_ID);
   const calendar = D.calendar.filter(r => r.Match_ID);
   const matchLog = D.match_log.filter(r => r.Match_ID);
+  const arbitri = (D.arbitri || []).filter(r => r.Match_ID);
   DB = {
     rosters,
     calendar,
     matchLog: buildIndexes(matchLog),
+    arbitri,
   };
   document.getElementById('dataStatus').textContent =
     `${rosters.length} giocatori · ${calendar.length} partite · ${matchLog.length} presenze (dati inclusi)`;
@@ -1184,174 +1207,1152 @@ function scnMatchDeselectAll(){
   runScanGiornata();
 }
 
-// ---------------------------------------------------------------------------
-// "Ruoli contro l'avversario (venue) — fatti salienti": pannello a tendina,
-// collassato di default, che riusa la STESSA funzione della Chiave di
-// lettura del Motore partite (narrWeakestRoleMulti) per mostrare solo le
-// falle vere delle due squadre della partita selezionata — non la matrice
-// completa di tutti i ruoli, solo ciò che si scosta davvero dalla media.
-// Si aggiorna quando cambia la partita selezionata o si rilancia la scansione.
-// ---------------------------------------------------------------------------
-function toggleScnRolesPanel(){
-  const panel = document.getElementById('scnRolesPanel');
-  const arrow = document.getElementById('scnRolesToggleArrow');
-  const open = panel.style.display !== 'none';
-  panel.style.display = open ? 'none' : 'block';
-  arrow.textContent = open ? '▸' : '▾';
+const ALL_ROLES = ['Centrale difensivo','Centrocampista centrale','Esterno offensivo','Esterno/Quinto','Portiere','Punta centrale','Terzino','Trequartista'];
+// Forme grammaticali corrette per ruolo — "ai/agli/alle X" (plurale) e "un/una X"
+// (singolare) variano per genere e per iniziale vocalica/consonantica, quindi
+// non si possono costruire a mano con toLowerCase() senza produrre frasi rotte.
+const PLAYER_METRICS = [
+  ['Tiri_90', 'tiri'], ['SOT_90', 'tiri in porta'], ['FC_90', 'falli commessi'],
+  ['FD_90', 'falli subiti'], ['Cartellini_90', 'cartellini'],
+];
+
+// Cache di richiamo entro un singolo render(): molte funzioni sotto
+// richiedono le stesse statistiche giocatore più volte (una volta per la
+// tabella rosa, una per i fatti salienti) — evita di ricalcolarle da zero.
+let _pCache = {};
+function getPStats(playerId, segmento){
+  const k = playerId + '|' + segmento;
+  if (!(k in _pCache)) {
+    const p = DB.rosters.find(r => r.Player_ID === playerId);
+    const teamFiltro = p ? p.Team_ID_Rif : null;
+    _pCache[k] = computePlayerStats(DB.matchLog, playerId, segmento, null, teamFiltro);
+  }
+  return _pCache[k];
 }
 
-// NB: non esiste una Sezione "contro questo avversario specifico" — nel girone unico
-// ogni coppia di squadre si incontra una sola volta per venue, quindi alla prima
-// giornata di andata lo storico diretto è sempre vuoto (0 precedenti), non un caso
-// di campione scarso. L'unico dato utilizzabile prima del ritorno è la classifica
-// stagionale di esposizione per ruolo, qui sotto.
+// Quante voci del pool eleggibile condividono esattamente lo stesso valore di
+// "me" — se sono troppe, il rank estremo (1° o ultimo) è solo un pareggio
+// diffuso (es. tutti a zero), non un dato distintivo. Usato per non mostrare
+// fatti come "1°" quando in realtà 11 squadre su 11 sono a zero.
+function tiedCount(list, minSample, value){
+  if (value == null) return 999;
+  return list.filter(x => x.partite >= minSample && x.value === value).length;
+}
+const MAX_TIE_FOR_FACT = 2;
+// Metriche di concessione-per-ruolo condivise tra computeTeamFacts e
+// computePlayerVsOpponentFacts — usate per evitare di mostrare lo stesso
+// fatto due volte (una per squadra, una per giocatore vs avversario).
+const ROLE_FACT_DUP_METRICS = ['tiri', 'tiri in porta', 'falli'];
+// Mappa dalla colonna per90 (computeRoleConcessions) alla colonna grezza
+// di MATCH_LOG, per la scomposizione per lato (roleConcessionsSideBreakdown
+// in engine.js lavora su conteggi grezzi, non su tassi per90).
+const METRIC_RAW_COL = {
+  'Tiri_Concessi_90': 'Tiri', 'SOT_Concessi_90': 'Tiri_in_porta',
+  'Falli_Contro_Ruolo_90': 'Falli_commessi', 'FalliSubiti_Ruolo_90': 'Falli_subiti',
+};
+function latoBreakdownTxt(team, venue, role, col, label) {
+  const raw = METRIC_RAW_COL[col];
+  if (!raw) return '';
+  const lato = roleConcessionsSideBreakdown(DB.matchLog, team, venue, role, raw);
+  if (!lato) return '';
+  return ` (${lato.totale} ${label} totali: ${lato.sinistra} da sinistra, ${lato.destra} da destra${lato.centro ? `, ${lato.centro} centro` : ''})`;
+}
 
-// Fatti salienti: posizione in classifica (su tutta la stagione) di quanto
-// l'AVVERSARIO di questa partita concede a ciascun ruolo in questo venue —
-// mostrata solo per i ruoli che la squadra in focus schiera davvero
-// (narrPlayersInRole), altrimenti il dato non è sfruttabile in questa partita
-// anche se vero in generale (correzione del bug "falla sul trequartista
-// contro una squadra senza trequartisti"). Frase in stile "fatto saliente",
-// con i due numeri a confronto (valore della squadra vs media di lega).
-const SCN_ROLE_PLURAL = {
-  'Punta centrale': 'le punte centrali', 'Trequartista': 'i trequartisti', 'Esterno/Quinto': 'gli esterni/quinti',
-  'Centrocampista centrale': 'i centrocampisti centrali', 'Terzino': 'i terzini', 'Centrale difensivo': 'i centrali difensivi',
+// Vero/falso: il rank è più vicino alla cima (valore più alto della lega) o
+// al fondo (valore più basso)? Usato per scrivere la frase nella direzione
+// giusta invece di lasciare solo un numero di rank da interpretare.
+function isTopEnd(rank, eligible){ return rank <= (eligible - rank + 1); }
+
+// Ruoli EFFETTIVAMENTE presenti in rosa attiva per una squadra — punto 1
+// delle richieste: un fatto su "quanto una squadra concede ai terzini" ha
+// senso solo se l'AVVERSARIO REALE di quella partita ha davvero dei terzini
+// attivi in rosa, altrimenti nessun terzino scenderà mai in campo contro di
+// lei in questa gara specifica. Il roster della squadra "proprietaria" del
+// fatto (chi concede) non c'entra: conta solo chi lei affronta oggi.
+let _teamRolesCache = {};
+function teamHasRole(teamId, role){
+  const k = teamId + '|' + role;
+  if (k in _teamRolesCache) return _teamRolesCache[k];
+  const has = DB.rosters.some(p => p.Team_ID_Rif === teamId && p.Attivo_SerieA === 'SI' && p.Posizione_Analitica === role);
+  _teamRolesCache[k] = has;
+  return has;
+}
+
+// Articolo determinativo per ciascuna delle 20 squadre — serve per generare
+// frasi grammaticalmente corrette ("contro il Bologna", "quando l'Inter
+// gioca in casa") invece del solo nome nudo.
+const TEAM_ARTICLE = {
+  'Atalanta': "l'Atalanta", 'Bologna': 'il Bologna', 'Cagliari': 'il Cagliari',
+  'Como': 'il Como', 'Fiorentina': 'la Fiorentina', 'Frosinone': 'il Frosinone',
+  'Genoa': 'il Genoa', 'Inter': "l'Inter", 'Juventus': 'la Juventus',
+  'Lazio': 'la Lazio', 'Lecce': 'il Lecce', 'Milan': 'il Milan',
+  'Monza': 'il Monza', 'Napoli': 'il Napoli', 'Parma': 'il Parma',
+  'Roma': 'la Roma', 'Sassuolo': 'il Sassuolo', 'Torino': 'il Torino',
+  'Udinese': "l'Udinese", 'Venezia': 'il Venezia',
 };
-const SCN_METRIC_VERBO = {
-  'Tiri': 'tirano', 'Tiri_in_porta': 'tirano in porta', 'Falli_commessi': 'commettono falli',
-  'Falli_subiti': 'subiscono falli', 'Cartellini': 'prendono cartellini',
+function art(nome){ return TEAM_ARTICLE[nome] || nome; }
+function artCap(nome){ const a = art(nome); return a.charAt(0).toUpperCase() + a.slice(1); }
+// Forma possessiva ("della Lazio", "del Parma", "dell'Inter") per frasi come
+// "la difesa del Parma" o "l'attacco dell'Inter".
+const TEAM_ARTICLE_OF = {
+  'Atalanta': "dell'Atalanta", 'Bologna': 'del Bologna', 'Cagliari': 'del Cagliari',
+  'Como': 'del Como', 'Fiorentina': 'della Fiorentina', 'Frosinone': 'del Frosinone',
+  'Genoa': 'del Genoa', 'Inter': "dell'Inter", 'Juventus': 'della Juventus',
+  'Lazio': 'della Lazio', 'Lecce': 'del Lecce', 'Milan': 'del Milan',
+  'Monza': 'del Monza', 'Napoli': 'del Napoli', 'Parma': 'del Parma',
+  'Roma': 'della Roma', 'Sassuolo': 'del Sassuolo', 'Torino': 'del Torino',
+  'Udinese': "dell'Udinese", 'Venezia': 'del Venezia',
 };
-// Nome della statistica dal lato dell'avversario che la CONCEDE/SUBISCE (richiesta
-// Marco 25/10): serve a dire esplicitamente "Lecce è 1° per falli subiti dai
-// centrali", non lasciare il rank ambiguo subito dopo la frase sulla squadra
-// che attacca.
-const SCN_METRIC_SUBITO = {
-  'Tiri': 'tiri concessi', 'Tiri_in_porta': 'tiri in porta concessi', 'Falli_commessi': 'falli subiti',
+function artOf(nome){ return TEAM_ARTICLE_OF[nome] || nome; }
+// Forma agente ("dalla Lazio", "dal Parma", "dall'Inter") per frasi come
+// "concessi dal Parma" o "prodotti dall'Inter".
+const TEAM_ARTICLE_DA = {
+  'Atalanta': "dall'Atalanta", 'Bologna': 'dal Bologna', 'Cagliari': 'dal Cagliari',
+  'Como': 'dal Como', 'Fiorentina': 'dalla Fiorentina', 'Frosinone': 'dal Frosinone',
+  'Genoa': 'dal Genoa', 'Inter': "dall'Inter", 'Juventus': 'dalla Juventus',
+  'Lazio': 'dalla Lazio', 'Lecce': 'dal Lecce', 'Milan': 'dal Milan',
+  'Monza': 'dal Monza', 'Napoli': 'dal Napoli', 'Parma': 'dal Parma',
+  'Roma': 'dalla Roma', 'Sassuolo': 'dal Sassuolo', 'Torino': 'dal Torino',
+  'Udinese': "dall'Udinese", 'Venezia': 'dal Venezia',
 };
-// Mappa la metrica del fatto saliente al mercato dello Scanner, per il click-to-filter.
-const SCN_METRIC_TO_MERCATO = {
-  'Tiri': 'TIRI', 'Tiri_in_porta': 'TIRI_IN_PORTA', 'Falli_commessi': 'FALLI_COMMESSI',
-  'Falli_subiti': 'FALLI_SUBITI', 'Cartellini': 'CARTELLINO',
+function artDa(nome){ return TEAM_ARTICLE_DA[nome] || nome; }
+
+const FACTS_ROLE_SUBJECT_V2 = {
+  'Centrale difensivo': 'i centrali difensivi',
+  'Centrocampista centrale': 'i centrocampisti centrali',
+  'Esterno offensivo': 'gli esterni offensivi',
+  'Esterno/Quinto': 'gli esterni/quinti',
+  'Portiere': 'i portieri',
+  'Punta centrale': 'le punte centrali',
+  'Terzino': 'i terzini',
+  'Trequartista': 'i trequartisti',
 };
-// Clic su una riga del pannello: isola quel mercato, filtra sulla squadra giusta
-// (casa/trasferta) e rilancia la scansione sulla partita già selezionata.
-function scnJumpToStat(metricKey, venueSide, ruolo){
-  document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = (chk.value === SCN_METRIC_TO_MERCATO[metricKey]); });
-  document.querySelector(`.scnFVenueRad[value="${venueSide}"]`).checked = true;
-  updateScnVenueLabel();
-  document.getElementById('scnFText').value = '';
-  // Criterio "Media venue > Linea" (non Hit rate) e campione minimo come nei fatti (Serie A 2, UCL 1).
+
+// Icona per tipo di statistica — icone SVG a tratto, coerenti con lo stile
+// del sito (stroke, non riempimento) e sempre lo stesso simbolo per lo
+// stesso concetto in ogni pannello.
+function metricIcon(label){
+  const l = (label || '').toLowerCase();
+  const svg = (body) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" style="width:15px;height:15px;display:inline-block;vertical-align:-2px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;">${body}</svg>`;
+
+  if (l.includes('tiri in porta') || l.includes('sot')) {
+    return svg('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>');
+  }
+  if (l.includes('tiri')) {
+    return svg('<circle cx="12" cy="12" r="8.5"/><path d="M9.5 8.5 12 7l2.5 1.5-.9 3h-3.2zM7 13l3.4-1.5 2.4 2.8-2.2 3M17 13l-3.4-1.5-2.4 2.8 2.2 3"/>');
+  }
+  if (l.includes('arbitro')) {
+    // Fischietto moderno (sagoma del corpo + bocchino), fornito da Marco.
+    return svg(`
+      <circle cx="8.5" cy="15.5" r="2.6"/>
+      <path d="M11.1 15.5h2.7c2.6 0 4.7-2.1 4.7-4.7S16.4 6.1 13.8 6.1H11
+               c-1.7 0-3 1.3-3 3v3.8"/>
+      <path d="M18.4 10.8h2.1"/>
+      <path d="M17.3 8.7l1.5-1.5"/>
+    `);
+  }
+  if (l.includes('falli')) {
+    return svg('<circle cx="8.5" cy="14.5" r="4.5"/><path d="M12.5 12.5 21 9v4l-6.5 2.2"/><path d="M8.5 10V6M5.5 11 4 9.5"/>'); // fischietto
+  }
+  if (l.includes('cartellin')) {
+    return svg('<rect x="7" y="5" width="9" height="13" rx="1.3" transform="rotate(-8 11.5 11.5)"/><path d="M11 5.5 17 6.5 15.5 18"/>');
+  }
+  if (l.includes('corner')) {
+    return svg('<path d="M7 20V4"/><path d="M7 5h9l-3 3 3 3H7"/><path d="M4.5 20h6"/>');
+  }
+  if (l.includes('linea gol')) {
+    // Pallone + barra sottolineata (linea di mercato), fornito da Marco.
+    return svg(`
+      <circle cx="12" cy="10" r="7.2"/>
+      <path d="M12 6 14.4 7.7 13.5 10.5h-3L9.6 7.7 12 6z"/>
+      <path d="M12 6V4"/>
+      <path d="M14.4 7.7l2-.8"/>
+      <path d="M9.6 7.7l-2-.8"/>
+      <path d="M10.4 10.5l-1.4 2"/>
+      <path d="M13.5 10.5l1.4 2"/>
+      <path d="M4 19h16" stroke="#49B3A6" stroke-width="2.4"/>
+    `);
+  }
+  if (l.includes('gol')) {
+    // Pallone da calcio moderno, fornito da Marco.
+    return svg(`
+      <circle cx="12" cy="12" r="8.5"/>
+      <path d="M12 7.6 14.9 9.7 13.8 13.1h-3.6L9.1 9.7 12 7.6z"/>
+      <path d="M12 7.6V5.1"/>
+      <path d="M14.9 9.7l2.4-1"/>
+      <path d="M9.1 9.7l-2.4-1"/>
+      <path d="M10.2 13.1l-1.7 2.4"/>
+      <path d="M13.8 13.1l1.7 2.4"/>
+    `);
+  }
+  // Serie / trend
+  return svg('<path d="M4 17l5-5 4 3 7-8"/><path d="M16.5 7H20v3.5"/><circle cx="4" cy="17" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="13" cy="15" r="1"/>');
+}
+
+// Colore/testo del badge di posizione — 6 livelli invece di 4: 1°/2°/3° (in
+// alto, frecce ★) e terzultimo/penultimo/ultimo (in fondo, frecce ▼). Chi sta
+// in mezzo non ha badge colorato — non abbastanza estremo da meritarne uno.
+function factsRankMetaV2(rank, eligible){
+  if (rank === 1) return { text:'★1', color:'var(--accent)', label:'1° posto' };
+  if (rank === 2) return { text:'★2', color:'#5BA8E8', label:'2° posto' };
+  if (rank === 3) return { text:'★3', color:'#91B4CF', label:'3° posto' };
+  if (rank === eligible - 2) return { text:'▼3', color:'#D8B15A', label:'terzultimo' };
+  if (rank === eligible - 1) return { text:'▼2', color:'var(--warn)', label:'penultimo' };
+  if (rank === eligible) return { text:'▼1', color:'var(--bad)', label:'ultimo' };
+  return null;
+}
+function factsRankBadgeV2(rank, eligible){
+  const m = factsRankMetaV2(rank, eligible);
+  if (!m) return '';
+  return `<span title="${m.label}" aria-label="${m.label}" style="display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:18px;padding:0 5px;border:1px solid ${m.color};border-radius:999px;color:${m.color};font-family:'Space Grotesk',sans-serif;font-size:10px;font-weight:700;line-height:1;">${m.text}</span>`;
+}
+// Badge Over/Under: stile outline coerente con ★/▼, ma senza falsi rank.
+function goalLineDirectionBadge(direction){
+  if (direction !== 'over' && direction !== 'under') return '';
+  const up = direction === 'over';
+  const color = up ? '#39CBB5' : '#BB9AFF';
+  const chevrons = up ? '<path d="m2 7 4-4 4 4M2 12l4-4 4 4"/>' : '<path d="m2 3 4 4 4-4M2 8l4 4 4-4"/>';
+  const svg = `<svg viewBox="0 0 12 15" width="11" height="13" aria-hidden="true" focusable="false" style="display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;">${chevrons}</svg>`;
+  const title = up ? 'Linea Over' : 'Linea Under';
+  return `<span title="${title}" aria-label="${title}" style="display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:28px;height:18px;padding:0 5px;border:1px solid ${color};border-radius:999px;color:${color};font-family:'Space Grotesk',sans-serif;font-size:10px;font-weight:700;line-height:1;">${svg}${up ? 'O' : 'U'}</span>`;
+}
+function factBadge(rank, eligible, iconHtml){
+  return `<span style="display:inline-flex;align-items:center;gap:5px;min-width:50px;">${factsRankBadgeV2(rank, eligible)}<span style="display:inline-flex;color:var(--text-2);">${iconHtml}</span></span>`;
+}
+
+// Primato ASSOLUTO (1° o ultimo posto) vs RELATIVO (2°/3° o terzultimo/
+// penultimo) — richiesto da Marco, 24/10: "«Segna meno gol di ogni altra
+// squadra» non può corrispondere al 19° posto su 20". Solo rank===1 (top)
+// o rank===eligible (bottom) sono primati assoluti; il resto va descritto
+// come "tra le squadre che" — mai spacciato per record assoluto.
+function isAbsoluteRank(top, rank, eligible){
+  return top ? rank === 1 : rank === eligible;
+}
+
+function factsTeamMetricTextV2(label, top, venueLabel, rank, eligible){
+  const dir = top ? 'più' : 'meno';
+  const abs = isAbsoluteRank(top, rank, eligible);
+  // sing/plur: forma usata nella frase assoluta ("Produce più...") vs in
+  // quella relativa ("È tra le squadre che producono più...").
+  const SPECS = {
+    'tiri fatti': ['Produce', 'producono', 'tiri'],
+    'tiri concessi': ['Concede', 'concedono', 'tiri'],
+    'tiri in porta fatti': ['Produce', 'producono', 'tiri in porta'],
+    'tiri in porta concessi': ['Concede', 'concedono', 'tiri in porta'],
+    'falli commessi': ['Commette', 'commettono', 'falli'],
+    'falli subiti': ['Subisce', 'subiscono', 'falli'],
+    'cartellini': ['Riceve', 'ricevono', 'cartellini'],
+    'corner fatti': ['Conquista', 'conquistano', 'corner'],
+    'corner concessi': ['Concede', 'concedono', 'corner'],
+    'gol fatti': ['Segna', 'segnano', 'gol'],
+    'gol subiti': ['Subisce', 'subiscono', 'gol'],
+  };
+  if (label === 'gol totali di partita') {
+    return abs
+      ? `Le sue partite producono ${dir} gol complessivi di qualsiasi altra squadra della Serie A ${venueLabel}`
+      : `Le sue partite sono tra quelle che producono ${dir} gol complessivi della Serie A ${venueLabel}`;
+  }
+  const s = SPECS[label];
+  if (!s) return `${abs ? (top ? 'Valore più alto' : 'Valore più basso') : (top ? 'Tra i valori più alti' : 'Tra i valori più bassi')} della Serie A per ${label} ${venueLabel}`;
+  const [sing, plur, obj] = s;
+  return abs
+    ? `${sing} ${dir} ${obj} di qualsiasi altra squadra della Serie A ${venueLabel}`
+    : `È tra le squadre che ${plur} ${dir} ${obj} della Serie A ${venueLabel}`;
+}
+
+// Favorevole/sfavorevole (richiesta Marco 25/10): un fatto "Matchup ruolo" dice solo
+// quanto una squadra CONCEDE a un ruolo — qui aggiungiamo se la squadra che ATTACCA
+// davvero in questa gara è anche realmente forte nel PRODURRE quella stessa metrica in
+// quel ruolo (rank di lega in produzione, stessa soglia eligible>=6 di ovunque nel motore).
+// Nessun numero nuovo: stessa computeRoleProduction già usata da computeRoleCrossExtremes.
+// Solo per le 3 metriche con un equivalente "produzione" nel motore (tiri, tiri in porta,
+// falli commessi) — "falli subiti" e "cartellini" non hanno una metrica di produzione
+// comparabile, quindi niente annotazione inventata per quei due casi.
+const ROLE_FACT_PROD_COL = { tiri: 'Tiri_Prodotti_90', 'tiri in porta': 'SOT_Prodotti_90', falli: 'Falli_Dal_Ruolo_90' };
+// Colonna grezza di MATCH_LOG per il lato di produzione (richiesta Marco 26/10) — stesso dato
+// per-evento già usato da METRIC_RAW_COL per il lato di concessione, qui filtrato dal lato di
+// chi produce (roleProductionSideBreakdown in engine.js) invece che di chi concede.
+const PROD_RAW_COL = { tiri: 'Tiri', 'tiri in porta': 'Tiri_in_porta', falli: 'Falli_commessi' };
+function roleFavorabilityTxt(attTeamId, attVenueSegment, role, label){
+  const prodCol = ROLE_FACT_PROD_COL[label];
+  if (!prodCol) return '';
+  const teamsAll = [...new Set(DB.rosters.map(r => r.Team_ID_Rif))];
+  const minSample = attVenueSegment === 'TOTALE' ? 3 : 2;
+  const list = teamsAll.map(t => {
+    const ts = computeTeamStats(DB.matchLog, t, attVenueSegment);
+    const rp = computeRoleProduction(DB.matchLog, t, attVenueSegment, role, ts.Partite);
+    return { key: t, value: rp ? rp[prodCol] : null, partite: ts.Partite };
+  });
+  const { rank, eligible } = rankProvisional(list, minSample)[attTeamId];
+  if (rank === 'N/D' || eligible < 6) return '';
+  // Soglia a terzili, non a metà lista (richiesta Marco 26/10: "capire la soglia se matchup è
+  // favorevole o sfavorevole" — con lo split a metà, 10°/20 e 12°/20 finivano su etichette
+  // opposte per 2 posizioni di differenza, che è rumore, non un vero segnale). Favorevole solo
+  // nel primo terzo della lega, sfavorevole solo nell'ultimo terzo; nella fascia centrale
+  // (circa un terzo mediano) non si etichetta affatto — stesso principio delle altre soglie
+  // "vero estremo" già in uso nel motore (top3 assoluto, +15% sulla media nel Multigol).
+  const terzile = Math.ceil(eligible / 3);
+  const favorevole = rank <= terzile ? true : (rank > eligible - terzile ? false : null);
+  const attName = teamNameOf(attTeamId);
+  // Lato di produzione (richiesta Marco 26/10: "puoi mettermi lato campo anche per Lecce che
+  // sfrutta?"): da che lato tira/fallisce DAVVERO la squadra che dovrebbe sfruttare il dato,
+  // non da che lato lo subisce chi difende (quello è latoBreakdownTxt, un'altra chiamata).
+  const prodRaw = PROD_RAW_COL[label];
+  const latoProd = prodRaw ? roleProductionSideBreakdown(DB.matchLog, attTeamId, attVenueSegment, role, prodRaw) : null;
+  const latoProdTxt = latoProd ? ` (${latoProd.totale} ${esc(label)} totali: ${latoProd.sinistra} da sinistra, ${latoProd.destra} da destra${latoProd.centro ? `, ${latoProd.centro} centro` : ''})` : '';
+  // Sintassi chiarita (richiesta Marco 25/10 e 26/10: "non capisco leggendo la logica e la
+  // sintassi" / "vorrei spiegare bene quella statistica"): attTeamId è SEMPRE l'avversario
+  // reale di questa gara (chi dovrebbe sfruttare il fatto descritto sopra, non chi lo
+  // subisce) — diciamo esplicitamente sia il suo ruolo (non "per {nome}" generico) sia QUALE
+  // statistica sta producendo (label, non "la stessa statistica" vago).
+  // Lessico per esito (richiesta Marco 26/10, opzione A sia per favorevole che sfavorevole):
+  // prima il verdetto in chiaro ("è/non è la squadra giusta per sfruttarlo"), poi il rank a
+  // supporto. Prima la frase era identica nei due casi ("che dovrebbe sfruttare questo dato,
+  // è N°... incrocio sfavorevole") — contraddittoria quando l'esito era sfavorevole.
+  const roleTxt = `${esc(label)} nel ruolo ${esc(role.toLowerCase())}${latoProdTxt}`;
+  if (favorevole === true) {
+    return ` — ${esc(attName)} è la squadra giusta per sfruttarlo: è ${rank}° su ${eligible} di lega per ${roleTxt} — incrocio <b class="narr-hl">favorevole</b> a ${esc(attName)}`;
+  }
+  if (favorevole === false) {
+    return ` — ${esc(attName)}, però, non è la squadra giusta per sfruttarlo: è solo ${rank}° su ${eligible} di lega per ${roleTxt} — incrocio <b class="narr-hl-warn">sfavorevole</b> a ${esc(attName)}`;
+  }
+  return ` — ${esc(attName)} è ${rank}° su ${eligible} di lega per ${roleTxt}: nella media di lega, non un vero incrocio a favore o contro`;
+}
+
+function factsRoleTextV2(teamName, label, top, role, venueLabel, rank, eligible){
+  const subject = FACTS_ROLE_SUBJECT_V2[role] || role.toLowerCase();
+  const teamArt = art(teamName);
+  const dir = top ? 'più' : 'meno';
+  const abs = isAbsoluteRank(top, rank, eligible);
+  const qualifier = abs ? 'che contro qualsiasi altra squadra della Serie A' : 'che contro la maggior parte delle squadre della Serie A';
+  const SPECS = {
+    falli: ['commettono', 'falli'],
+    'falli subiti': ['subiscono', 'falli'],
+    cartellini: ['ricevono', 'cartellini'],
+    'tiri in porta': ['effettuano', 'tiri in porta'],
+    tiri: ['effettuano', 'tiri'],
+  };
+  const [verbo, oggetto] = SPECS[label] || ['effettuano', label];
+  return `Contro ${teamArt}, ${subject} ${verbo} ${dir} ${oggetto} ${qualifier} quando ${teamArt} gioca ${venueLabel}`;
+}
+
+// oppTeamId: l'avversario REALE di questa partita per la squadra `teamId` —
+// serve per il filtro ruoli (punto 1): un fatto sul ruolo X di `teamId` va
+// mostrato solo se `oppTeamId` ha davvero giocatori attivi in quel ruolo,
+// perché sono loro (i giocatori dell'avversario) a generare quel fatto in
+// campo. Senza oppTeamId (retrocompatibilità) il filtro è disattivato.
+// Clic sui fatti "Squadra"/"Confronto diretto": mappa l'etichetta del fatto
+// al mercato dei checkbox .scnMercatoSquadraChk, per il click-to-filter
+// nello Scanner (porting dal pannello equivalente di UCL, 09/12/2026).
+const SQUADRA_LABEL_TO_MERCATO = {
+  'tiri fatti': 'TIRI', 'tiri concessi': 'TIRI',
+  'tiri in porta fatti': 'TIRI_IN_PORTA', 'tiri in porta concessi': 'TIRI_IN_PORTA',
+  'falli commessi': 'FALLI', 'falli subiti': 'FALLI',
+  'cartellini': 'CARTELLINO',
+};
+// Un fatto "concessi"/"subiti" descrive quanto SUBISCE questa squadra — non
+// esiste un mercato Scanner per "quanto concede", solo per "quanto produce":
+// la giocata davvero sfruttabile è la produzione dell'AVVERSARIO reale di
+// questa partita, nel suo venue. Senza questa correzione il jump punterebbe
+// alla squadra del fatto stesso, isolando erroneamente la SUA produzione
+// invece di quella di chi gliela concede (bug reale trovato e corretto in
+// UCL con un esempio concreto — Fenerbahçe — 09/12/2026; stessa identica
+// correzione qui, perché lo Scanner Serie A ha la stessa identica assenza
+// di mercato "concessi").
+function squadraJumpTarget(label, teamId, venue, oppTeamId, oppVenue){
+  const concessione = /concessi|subiti/.test(label);
+  if (concessione) {
+    if (!oppTeamId || !oppVenue) return null;
+    return { venueSide: oppVenue, teamName: teamNameOf(oppTeamId) };
+  }
+  return { venueSide: venue, teamName: teamNameOf(teamId) };
+}
+function computeTeamFacts(teamId, venue, venueLabel, oppTeamId, oppVenue){
+  const teamsAll = [...new Set(DB.rosters.map(r => r.Team_ID_Rif))];
+  const minSample = venue === 'TOTALE' ? 3 : 2;
+  const facts = [];
+  const teamName = teamNameOf(teamId);
+
+  const teamMetrics = [
+    ['tiri fatti', 'Tiri_Fatti_90'],
+    ['tiri concessi', 'Tiri_Subiti_90'],
+    ['tiri in porta fatti', 'SOT_Fatti_90'],
+    ['tiri in porta concessi', 'SOT_Subiti_90'],
+    ['falli commessi', 'Falli_Fatti_90'],
+    ['falli subiti', 'FalliSubiti_Fatti_90'],
+    ['cartellini', 'Cartellini_90'],
+  ];
+  for (const [label, col] of teamMetrics) {
+    const list = teamsAll.map(t => {
+      const s = computeTeamStats(DB.matchLog, t, venue);
+      return { key: t, value: s[col], partite: s.Partite };
+    });
+    const { rank, eligible } = rankProvisional(list, minSample)[teamId];
+    const me = list.find(x => x.key === teamId);
+    if (rank !== 'N/D' && eligible >= 6 && tiedCount(list, minSample, me.value) <= MAX_TIE_FOR_FACT) {
+      const top = isTopEnd(rank, eligible);
+      facts.push({
+        tag: 'Squadra',
+        icon: metricIcon(label),
+        text: `${factsTeamMetricTextV2(label, top, venueLabel, rank, eligible)} — ${rank}° su ${eligible} squadre idonee`,
+        rank, eligible,
+        _jump: (() => {
+          const mercato = SQUADRA_LABEL_TO_MERCATO[label];
+          if (!mercato) return null;
+          const t = squadraJumpTarget(label, teamId, venue, oppTeamId, oppVenue);
+          return t ? { tipo: 'SQUADRA', mercato, venueSide: t.venueSide, teamName: t.teamName } : null;
+        })(),
+      });
+    }
+  }
+
+  const cornerMetrics = [['corner fatti', 'Corner'], ['corner concessi', 'CornerConcessi']];
+  for (const [label, key] of cornerMetrics) {
+    const list = teamsAll.map(t => {
+      const matches = teamCornerMatches(DB.calendar, t, venue);
+      const tot = matches.reduce((a, m) => a + (m[key] || 0), 0);
+      return { key: t, value: matches.length ? tot / matches.length : null, partite: matches.length };
+    });
+    const { rank, eligible } = rankProvisional(list, minSample)[teamId];
+    const me = list.find(x => x.key === teamId);
+    if (rank !== 'N/D' && eligible >= 6 && me.value != null && tiedCount(list, minSample, me.value) <= MAX_TIE_FOR_FACT) {
+      const top = isTopEnd(rank, eligible);
+      facts.push({
+        tag: 'Squadra',
+        icon: metricIcon(label),
+        text: `${factsTeamMetricTextV2(label, top, venueLabel, rank, eligible)} — ${rank}° su ${eligible} squadre idonee`,
+        rank, eligible,
+        _jump: (() => {
+          const t = squadraJumpTarget(label, teamId, venue, oppTeamId, oppVenue);
+          return t ? { tipo: 'SQUADRA', mercato: 'CORNER', venueSide: t.venueSide, teamName: t.teamName } : null;
+        })(),
+      });
+    }
+  }
+
+  // Media gol vs lega — richiesto da Marco, 24/10: stesso identico
+  // meccanismo di rank comparativo già usato sopra per tiri/falli/corner
+  // (rank tra le 20 squadre nello stesso venue, top3/under3, min 6
+  // eleggibili), applicato a gol fatti/subiti/totale-partita. Diverso dalla
+  // "Linea gol" (quella è "sempre sopra/sotto" per QUESTA squadra, senza
+  // confronto con le altre): qui invece si dice se la sua MEDIA è più alta
+  // o più bassa di quella di ogni altra squadra della Serie A.
+  const goalMetrics = [['gol fatti', 'fatti'], ['gol subiti', 'subiti'], ['gol totali di partita', 'totale']];
+  for (const [label, col] of goalMetrics) {
+    const list = teamsAll.map(t => {
+      const matches = teamGoalMatches(DB.calendar, t, venue);
+      const vals = matches.map(mm => mm[col]);
+      return { key: t, value: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, partite: matches.length };
+    });
+    const { rank, eligible } = rankProvisional(list, minSample)[teamId];
+    const me = list.find(x => x.key === teamId);
+    if (rank !== 'N/D' && eligible >= 6 && me.value != null && tiedCount(list, minSample, me.value) <= MAX_TIE_FOR_FACT) {
+      const top = isTopEnd(rank, eligible);
+      facts.push({
+        tag: 'Squadra',
+        icon: metricIcon('gol'),
+        text: `${factsTeamMetricTextV2(label, top, venueLabel, rank, eligible)} (media ${me.value.toFixed(2)}) — ${rank}° su ${eligible} squadre idonee`,
+        rank, eligible,
+      });
+    }
+  }
+
+  for (const role of ALL_ROLES) {
+    // Portieri esclusi dai Fatti salienti (richiesta Marco, 17/10): le
+    // concessioni "al ruolo portiere" sono quasi sempre un pareggio di massa
+    // a zero (vedi ARCHITECTURE.md) e comunque non un dato utile per questo
+    // pannello — restano visibili altrove (Role matchup, Confronto partita).
+    if (role === 'Portiere') continue;
+    // Punto 1: salta il ruolo se l'avversario reale di questa partita non
+    // ha giocatori attivi in quel ruolo — nessuno scenderà in campo a
+    // generare quella statistica in questa gara specifica.
+    if (oppTeamId && !teamHasRole(oppTeamId, role)) continue;
+    const roleMetrics = [
+      ['tiri', 'Tiri_Concessi_90'],
+      ['tiri in porta', 'SOT_Concessi_90'],
+      ['falli', 'Falli_Contro_Ruolo_90'],
+      ['falli subiti', 'FalliSubiti_Ruolo_90'],
+      ['cartellini', 'Cartellini_Ruolo_90'],
+    ];
+    for (const [label, col] of roleMetrics) {
+      const list = teamsAll.map(t => {
+        const ts = computeTeamStats(DB.matchLog, t, venue);
+        const rc = computeRoleConcessions(DB.matchLog, t, venue, role, ts.Partite);
+        return { key: t, value: rc[col], partite: ts.Partite };
+      });
+      const { rank, eligible } = rankProvisional(list, minSample)[teamId];
+      const me = list.find(x => x.key === teamId);
+      // Dedup richiesto da Marco, 24/10: le 3 metriche condivise con
+      // computePlayerVsOpponentFacts (tiri/tiri in porta/falli), quando il
+      // rank è tra i primi 3 (stesso filtro rank<=3 usato là), vengono già
+      // mostrate — con gli stessi identici numeri — lato squadra avversaria
+      // reale di questa partita, nominando i SUOI giocatori di quel ruolo.
+      // Qui le saltiamo per non duplicare lo stesso fatto sui due lati.
+      const dedupByPlayerSide = ROLE_FACT_DUP_METRICS.includes(label) && rank !== 'N/D' && rank <= 3;
+      if (!dedupByPlayerSide && rank !== 'N/D' && eligible >= 6 && tiedCount(list, minSample, me.value) <= MAX_TIE_FOR_FACT) {
+        const top = isTopEnd(rank, eligible);
+        const latoTxt = latoBreakdownTxt(teamId, venue, role, col, label);
+        // L'annotazione "incrocio favorevole/sfavorevole" ha senso solo quando il fatto
+        // principale dice "più" (la difesa concede molto, quindi è potenzialmente
+        // sfruttabile): quando dice "meno" (la difesa è forte) non c'è nulla da sfruttare,
+        // quindi niente incrocio (richiesta Marco 26/10).
+        const favorTxt = (top && oppTeamId && oppVenue) ? roleFavorabilityTxt(oppTeamId, oppVenue, role, label) : '';
+        // Clic-per-filtrare: solo sui fatti "più" (il lato sfruttabile, stesso
+        // in cui compare favorTxt) — isola squadra/ruolo/metrica nello Scanner.
+        const jump = (top && oppTeamId && oppVenue) ? { label, ruolo: role, teamId: oppTeamId, venueSide: oppVenue } : null;
+        facts.push({
+          tag: 'Matchup ruolo',
+          icon: metricIcon(label),
+          text: `${factsRoleTextV2(teamName, label, top, role, venueLabel, rank, eligible)} — ${rank}° su ${eligible} squadre idonee${latoTxt}${favorTxt}`,
+          rank, eligible,
+          _jump: jump,
+        });
+      }
+    }
+  }
+  return facts;
+}
+
+// Pool di tutti i giocatori attivi della lega con un certo ruolo, con le loro
+// statistiche nel venue richiesto — calcolato una volta per ruolo+venue,
+// riusato per tutte le metriche e per tutti i giocatori di quel ruolo.
+let _roleCache = {};
+function getRolePool(role, venue){
+  const k = role + '|' + venue;
+  if (_roleCache[k]) return _roleCache[k];
+  const players = DB.rosters.filter(p => p.Attivo_SerieA === 'SI' && p.Posizione_Analitica === role);
+  const pool = players.map(p => ({ p, stats: getPStats(p.Player_ID, venue) }));
+  _roleCache[k] = pool;
+  return pool;
+}
+function rankPlayerInRole(playerId, role, venue, metricCol, minSample){
+  const pool = getRolePool(role, venue);
+  const eligible = pool.filter(x => x.stats.Partite >= minSample && x.stats[metricCol] != null);
+  if (eligible.length < 6) return null;
+  const me = pool.find(x => x.p.Player_ID === playerId);
+  if (!me || me.stats.Partite < minSample || me.stats[metricCol] == null) return null;
+  const higher = eligible.filter(x => x.stats[metricCol] > me.stats[metricCol]).length;
+  const tied = eligible.filter(x => x.stats[metricCol] === me.stats[metricCol]).length;
+  return { rank: 1 + higher, eligible: eligible.length, value: me.stats[metricCol], tied };
+}
+
+function teamNameOf(teamId){
+  return (DB.rosters.find(r => r.Team_ID_Rif === teamId) || {}).Squadra_Rif || teamId;
+}
+
+// Fatti giocatore, tipo (a): il proprio ruolo è particolarmente forte/debole
+// contro la squadra avversaria REALE di questa partita (nominata per nome,
+// non genericamente "l'avversario"), nel venue reale di quella squadra.
+// Questo fatto riguarda la SQUADRA avversaria (quanto concede al ruolo), non
+// la prestazione personale del giocatore — quindi resta bidirezionale
+// (top/bottom), coerente col trattamento degli altri fatti "Squadra".
+function computePlayerVsOpponentFacts(teamId, venue, oppTeamId, oppVenue, venueLabel){
+  const minSample = oppVenue === 'TOTALE' ? 3 : 2;
+  const players = DB.rosters.filter(p => p.Attivo_SerieA === 'SI' && p.Team_ID_Rif === teamId);
+  const teamsAll = [...new Set(DB.rosters.map(r => r.Team_ID_Rif))];
+  const roleMetrics = [
+    ['tiri', 'Tiri_Concessi_90'], ['tiri in porta', 'SOT_Concessi_90'], ['falli', 'Falli_Contro_Ruolo_90'],
+  ];
+  const facts = [];
+  const rolesSeen = new Set();
+  const oppName = teamNameOf(oppTeamId);
+  const oppVenueWord = oppVenue === 'HOME' ? 'in casa' : 'in trasferta';
+  for (const player of players) {
+    const role = player.Posizione_Analitica;
+    if (role === 'Portiere') continue; // portieri esclusi dai Fatti salienti (richiesta Marco, 17/10)
+    if (rolesSeen.has(role)) continue; // un fatto per ruolo
+    rolesSeen.add(role);
+    for (const [label, col] of roleMetrics) {
+      const list = teamsAll.map(t => {
+        const ts = computeTeamStats(DB.matchLog, t, oppVenue);
+        const rc = computeRoleConcessions(DB.matchLog, t, oppVenue, role, ts.Partite);
+        return { key: t, value: rc[col], partite: ts.Partite };
+      });
+      const { rank, eligible } = rankProvisional(list, minSample)[oppTeamId];
+      const me = list.find(x => x.key === oppTeamId);
+      if (rank !== 'N/D' && eligible >= 6 && tiedCount(list, minSample, me.value) <= MAX_TIE_FOR_FACT && rank <= 3) {
+        const top = isTopEnd(rank, eligible);
+        const latoTxt = latoBreakdownTxt(oppTeamId, oppVenue, role, col, label);
+        // Stesso criterio: solo sui fatti "più" (richiesta Marco 26/10).
+        const favorTxt = top ? roleFavorabilityTxt(teamId, venue, role, label) : '';
+        // Clic-per-filtrare: qui il lato che sfrutta il dato è teamId (i SUOI
+        // giocatori di questo ruolo), nel suo venue reale — vedi nota gemella
+        // in computeTeamFacts.
+        const jump = top ? { label, ruolo: role, teamId: teamId, venueSide: venue } : null;
+        facts.push({
+          tag: 'Matchup ruolo',
+          icon: metricIcon(label),
+          text: `${factsRoleTextV2(oppName, label, top, role, oppVenueWord, rank, eligible)} — ${rank}° su ${eligible} squadre idonee${latoTxt}${favorTxt}`,
+          rank, eligible,
+          _jump: jump,
+        });
+      }
+    }
+  }
+  return facts;
+}
+
+// Fatti giocatore, tipo (c): il giocatore è tra i primi 3 di TUTTA la lega su
+// una metrica — a differenza di computePlayerStandoutFacts, qui il confronto
+// è con OGNI giocatore attivo (qualunque ruolo), non solo i suoi pari ruolo.
+// Punto 2 delle richieste: SOLO "primo" (top), mai "ultimo" — un giocatore
+// ultimo per tiri o per falli subiti non è un'informazione utile a livello
+// individuale (lo è solo a livello squadra, gestito da computeTeamFacts).
+let _leagueMetricCache = {};
+function getLeagueMetricList(venue, col90key){
+  const k = venue + '|' + col90key;
+  if (_leagueMetricCache[k]) return _leagueMetricCache[k];
+  const list = [];
+  for (const p of DB.rosters) {
+    if (p.Attivo_SerieA !== 'SI') continue;
+    const s = getPStats(p.Player_ID, venue); // già scoperta sulla squadra attuale del giocatore
+    if (s.Partite < BASELINE_THRESHOLDS.minNVenue) continue;
+    if (s[col90key] == null) continue;
+    list.push({ key: p.Player_ID, value: s[col90key], partite: s.Partite });
+  }
+  _leagueMetricCache[k] = list;
+  return list;
+}
+
+// Rank di UN giocatore contro tutta la lega (qualunque ruolo) su una metrica,
+// nel venue richiesto — usato sia dai Fatti salienti "assoluti" sia dalla
+// tabella "Confronto partita" (Player), stesso identico calcolo in entrambi
+// i posti, mai duplicato.
+function computeAbsoluteRank(playerId, venue, col90key){
+  const list = getLeagueMetricList(venue, col90key);
+  const eligible = list.length;
+  const me = list.find(x => x.key === playerId);
+  if (!me) return { rank: null, eligible };
+  const higher = list.filter(x => x.value > me.value).length;
+  return { rank: 1 + higher, eligible };
+}
+
+function computePlayerAbsoluteFacts(teamId, venue, venueLabel){
+  const players = DB.rosters.filter(p => p.Attivo_SerieA === 'SI' && p.Team_ID_Rif === teamId && p.Posizione_Analitica !== 'Portiere');
+  const facts = [];
+  for (const player of players) {
+    for (const [col, label] of PLAYER_METRICS) {
+      const list = getLeagueMetricList(venue, col);
+      const eligible = list.length;
+      if (eligible < 6) continue;
+      const me = list.find(x => x.key === player.Player_ID);
+      if (!me) continue;
+      if (tiedCount(list, 0, me.value) > MAX_TIE_FOR_FACT) continue;
+      const higher = list.filter(x => x.value > me.value).length;
+      const rank = 1 + higher;
+      const top = isTopEnd(rank, eligible);
+      if (!top) continue; // punto 2: mai "ultimo" a livello individuale
+      if (rank > 3) continue; // solo top3 assoluti, come in Classifiche
+      facts.push({
+        tag: 'Giocatore · Serie A',
+        icon: metricIcon(label),
+        text: `${player.Nome_completo} (${player.Posizione_Analitica}), ${venueLabel}, è tra i primi 3 di tutta la lega per ${label}, senza distinzione di ruolo — ${rank}° su ${eligible} giocatori idonei`,
+        rank, eligible,
+        _jump: FACT_LABEL_TO_MERCATO[label] ? { tipo: 'GIOCATORE', mercato: FACT_LABEL_TO_MERCATO[label], ruolo: player.Posizione_Analitica, nome: player.Nome_completo, venueSide: venue } : null,
+        _playerId: player.Player_ID,
+      });
+    }
+  }
+  return facts;
+}
+
+// Fatti giocatore, tipo (b): il giocatore stesso spicca nel proprio ruolo a
+// livello di lega, per una statistica, nel proprio venue. Punto 2: SOLO
+// "primo" (top3 del ruolo), mai "ultimo" — stessa regola di cui sopra.
+function computePlayerStandoutFacts(teamId, venue, venueLabel){
+  const minSample = venue === 'TOTALE' ? 3 : 2;
+  const players = DB.rosters.filter(p => p.Attivo_SerieA === 'SI' && p.Team_ID_Rif === teamId && p.Posizione_Analitica !== 'Portiere');
+  const facts = [];
+  for (const player of players) {
+    for (const [col, label] of PLAYER_METRICS) {
+      const res = rankPlayerInRole(player.Player_ID, player.Posizione_Analitica, venue, col, minSample);
+      if (!res) continue;
+      if (res.tied > MAX_TIE_FOR_FACT) continue; // troppi pareggiati sullo stesso valore, non è distintivo
+      const top = isTopEnd(res.rank, res.eligible);
+      if (!top) continue; // punto 2: mai "ultimo" a livello individuale
+      if (res.rank > 3) continue; // solo top3 del ruolo, altrimenti non è "saliente"
+      facts.push({
+        tag: 'Giocatore · ruolo',
+        icon: metricIcon(label),
+        text: `${player.Nome_completo} (${player.Posizione_Analitica}), ${venueLabel}, è tra i più prolifici della lega per ${label}, nel confronto con gli altri giocatori dello stesso ruolo — ${res.rank}° su ${res.eligible} ${player.Posizione_Analitica.toLowerCase()} idonei`,
+        rank: res.rank, eligible: res.eligible,
+        _jump: FACT_LABEL_TO_MERCATO[label] ? { tipo: 'GIOCATORE', mercato: FACT_LABEL_TO_MERCATO[label], ruolo: player.Posizione_Analitica, nome: player.Nome_completo, venueSide: venue } : null,
+        _playerId: player.Player_ID,
+      });
+    }
+  }
+  return facts;
+}
+
+// Fatti "Confronto diretto": la squadra vince (o perde) quasi sempre il
+// duello diretto su una metrica, in questo venue — stesso controllo
+// anti-pareggio delle altre categorie di fatto.
+function computeDuelFacts(teamId, venue, venueLabel){
+  const teamsAll = [...new Set(DB.rosters.map(r => r.Team_ID_Rif))];
+  const minSample = 2;
+  const facts = [];
+  for (const [key, label] of TEAM_METRIC_LABELS) {
+    const list = teamsAll.map(t => {
+      const rec = teamDuelRecord(computeTeamDuelTotals(DB.matchLog, t, venue, DB.calendar), key);
+      return { key: t, value: rec.n > 0 ? rec.rate : null, partite: rec.n };
+    });
+    const eligible = list.filter(x => x.partite >= minSample && x.value != null);
+    if (eligible.length < 6) continue;
+    const me = list.find(x => x.key === teamId);
+    if (!me || me.partite < minSample || me.value == null) continue;
+    if (tiedCount(list, minSample, me.value) > MAX_TIE_FOR_FACT) continue;
+    const higher = eligible.filter(x => x.value > me.value).length;
+    const rank = 1 + higher;
+    const top = isTopEnd(rank, eligible.length);
+    facts.push({
+      tag: 'Confronto diretto',
+      icon: metricIcon(label),
+      text: `${top ? 'Vince quasi sempre' : 'Perde quasi sempre'} il confronto diretto sui ${label.toLowerCase()} con l'avversario di turno, ${venueLabel} — successo nel ${Math.round(me.value*100)}% delle partite, ${rank}° su ${eligible.length} squadre idonee`,
+      rank, eligible: eligible.length,
+      _jump: TEAM_KEY_TO_MERCATO[key] ? { tipo: 'SQUADRA', mercato: TEAM_KEY_TO_MERCATO[key], venueSide: venue, teamName: teamNameOf(teamId) } : null,
+    });
+  }
+  return facts;
+}
+
+// Fatti "Serie": la squadra detiene (da sola o con al massimo un'altra a pari
+// merito) la striscia più lunga in corso su una metrica basata sul risultato,
+// in questo venue. Stessi tipi di striscia di Serie & Ritardi, esclusi i
+// cartellini (quelli restano solo nella pagina dedicata).
+const FATTI_STREAK_DEFS = [
+  ['segna da', 'segna', null], ['subisce gol da', 'subisce', null],
+  ['non segna da', 'nonSegna', null], ['non subisce gol da', 'nonSubisce', null],
+  ['non vince da', 'nonVince', null], ['non perde da', 'nonPerde', null], ['non pareggia da', 'nonPareggia', null],
+];
+function computeStreakFacts(teamId, venue, venueLabel){
+  const teamsAll = [...new Set(DB.rosters.map(r => r.Team_ID_Rif))];
+  const facts = [];
+  for (const [label, key, n] of FATTI_STREAK_DEFS) {
+    const results = teamsAll
+      .map(t => { const r = computeTeamStreak(DB.calendar, t, venue, key, n); return { key: t, value: r.streak, partite: r.partite }; })
+      .filter(x => x.partite > 0);
+    if (!results.length) continue;
+    const maxVal = Math.max(...results.map(x => x.value));
+    if (maxVal === 0) continue; // striscia a zero non è un fatto, è la normalità
+    const tied = results.filter(x => x.value === maxVal);
+    if (tied.length > MAX_TIE_FOR_FACT) continue;
+    const me = results.find(x => x.key === teamId);
+    if (!me || me.value !== maxVal) continue;
+    const others = tied.filter(x => x.key !== teamId).map(x => teamNameOf(x.key));
+    facts.push({
+      tag: 'Serie',
+      icon: metricIcon('serie'),
+      text: `${label.charAt(0).toUpperCase()+label.slice(1)} ${maxVal} partite di fila, ${venueLabel}${others.length ? ` (record condiviso con ${others.join(', ')})` : ' — da sola, nessuna squadra ci arriva vicino'}`,
+      rank: 1, eligible: results.length,
+    });
+  }
+  return facts;
+}
+
+
+
+// Minimizza/espandi per Fatti salienti e Statistiche squadra — stato semplice,
+// persiste finché non cambi partita (viene ricreato ad ogni render() ma lo
+// stato JS resta, quindi il pannello resta chiuso se lo era).
+const panelCollapseState = { facts: false, teamStats: false, narrative: false };
+const PANEL_COLLAPSE_LABEL = { facts: 'Fatti salienti', teamStats: 'Statistiche squadra', narrative: 'Analisi partita' };
+function togglePanelCollapse(id){
+  panelCollapseState[id] = !panelCollapseState[id];
+  const c = panelCollapseState[id];
+  document.getElementById('panelBody-' + id).style.display = c ? 'none' : '';
+  const btn = document.getElementById('panelBtn-' + id);
+  btn.innerHTML = c ? '+' : '&minus;';
+  const t = (c ? 'Espandi il pannello ' : 'Minimizza il pannello ') + (PANEL_COLLAPSE_LABEL[id] || '');
+  btn.title = t; btn.setAttribute('aria-label', t); btn.setAttribute('aria-expanded', c ? 'false' : 'true');
+}
+const TEAM_METRIC_LABELS = [['Tiri', 'Tiri Totali'], ['SOT', 'Tiri in porta'], ['Falli', 'Falli'], ['Cart', 'Cartellini'], ['Corner', 'Corner']];
+// Clic sui fatti "Confronto diretto": stessa mappa concettuale di
+// SQUADRA_LABEL_TO_MERCATO, ma qui la chiave è il `key` di TEAM_METRIC_LABELS
+// (Tiri/SOT/Falli/Cart/Corner), non l'etichetta testuale.
+const TEAM_KEY_TO_MERCATO = { Tiri: 'TIRI', SOT: 'TIRI_IN_PORTA', Falli: 'FALLI', Cart: 'CARTELLINO', Corner: 'CORNER' };
+// Override arbitro inserito a mano in Match-up Engine per partite non ancora
+// presenti nel foglio ARBITRI dell'Excel — qui letto in sola lettura dallo
+// stesso localStorage (sincronizzato con Supabase da index.html): lo Scanner
+// non scrive overrides, legge solo quello che Match-up Engine ha già salvato.
+const ARBITRO_OVERRIDES_KEY = 'arbitroOverrides_v1';
+let _arbitroOverridesCache = null;
+function loadArbitroOverrides(){
+  if (_arbitroOverridesCache) return _arbitroOverridesCache;
+  try { _arbitroOverridesCache = JSON.parse(localStorage.getItem(ARBITRO_OVERRIDES_KEY) || '{}'); }
+  catch(e){ _arbitroOverridesCache = {}; }
+  return _arbitroOverridesCache;
+}
+function arbitriEffettivi(){
+  const overrides = loadArbitroOverrides();
+  // Un match "ha già l'arbitro da Excel" solo se il nome è valido — non
+  // basta che esista una riga in ARBITRI: alcune partite future hanno già
+  // una riga con Arbitro vuoto (non ancora reperito). Senza questo filtro
+  // l'eventuale override manuale per quei match sparirebbe silenziosamente
+  // (stesso bug corretto in UCL il 24/11/2026, presente anche qui: la
+  // versione di index.html non filtra per isArbitroNomeValido).
+  const daExcel = new Set(DB.arbitri.filter(a => isArbitroNomeValido(a.Arbitro)).map(a => a.Match_ID));
+  const extra = Object.entries(overrides)
+    .filter(([matchId]) => !daExcel.has(matchId))
+    .map(([matchId, nome]) => {
+      const m = DB.calendar.find(c => c.Match_ID === matchId);
+      return m ? { Match_ID: matchId, Giornata: m.Giornata, Arbitro: nome, Home_ID: m.Home_ID, Home: m.Home, Away_ID: m.Away_ID, Away: m.Away } : null;
+    })
+    .filter(Boolean);
+  return [...DB.arbitri, ...extra];
+}
+// ---------------------------------------------------------------------------
+// FATTI ARBITRO — richiesto da Marco, 24/10: se l'arbitro assegnato a questa
+// partita è tra i primi 3 o gli ultimi 3 della stagione su una metrica
+// (min. 3 partite dirette), lo segnala in Fatti salienti. Lato di
+// collocazione: Falli_Casa_Medi → solo lato Casa, Falli_Trasferta_Medi →
+// solo lato Trasferta (riguardano specificamente quel lato), le metriche
+// "comuni" (Falli_Totali_Medi, Cartellini_Totali_Medi, Gol_Medi) → entrambi
+// i lati, perché non riguardano una squadra in particolare ma l'arbitro.
+// ---------------------------------------------------------------------------
+// Testo direzionale per i fatti arbitro — richiesto da Marco, 24/10: come
+// per le squadre (factsTeamMetricTextV2), serve dire se la sua media è PIÙ
+// ALTA o PIÙ BASSA rispetto agli altri arbitri, non solo "ha una media di X".
+// Stile diretto richiesto da Marco, 24/10: niente "è tra gli arbitri che",
+// soggetto+verbo in forma attiva ("Bonacina fischia/assegna..."), e distinzione
+// primato assoluto (1°/ultimo) vs relativo (2°/3° o terzultimo/penultimo) —
+// stessa regola di isAbsoluteRank usata per i fatti Squadra/Matchup ruolo.
+function arbitroFactTextV2(e, nomeKey){
+  const direzione = e.top ? 'più' : 'meno';
+  const abs = isAbsoluteRank(e.top, e.rank, e.eligible);
+  const qualifier = abs ? 'di qualsiasi altro arbitro della Serie A' : 'della maggior parte degli arbitri della Serie A';
+  let clausola;
+  if (e.col === 'Falli_Totali_Medi') clausola = `${nomeKey} fischia ${direzione} falli a partita ${qualifier}`;
+  else if (e.col === 'Falli_Casa_Medi') clausola = `${nomeKey} fischia ${direzione} falli alla squadra di casa ${qualifier}`;
+  else if (e.col === 'Falli_Trasferta_Medi') clausola = `${nomeKey} fischia ${direzione} falli alla squadra in trasferta ${qualifier}`;
+  else if (e.col === 'Cartellini_Totali_Medi') clausola = `${nomeKey} assegna ${direzione} cartellini a partita ${qualifier}`;
+  else if (e.col === 'Gol_Medi') clausola = abs
+    ? `Le partite dirette da ${nomeKey} producono ${direzione} gol complessivi di quelle di qualsiasi altro arbitro della Serie A`
+    : `Le partite dirette da ${nomeKey} sono tra quelle che producono ${direzione} gol complessivi della Serie A`;
+  else clausola = `${nomeKey} ha ${direzione} ${e.label} ${qualifier}`;
+  // Formulazione esatta richiesta da Marco, 24/10: media del singolo arbitro
+  // confrontata con la media di lega dello stesso pool di eleggibili, poi
+  // il rank — niente più "— media X a partita," prima del rank.
+  // Guard su leagueAvg: se engine.js in cache nel browser è una versione
+  // precedente a questo campo, non deve far crashare il rendering — meglio
+  // omettere il confronto che rompere tutto il pannello Fatti salienti.
+  const leagueTxt = e.leagueAvg != null ? ` vs media di lega ${e.leagueAvg.toFixed(2)}` : '';
+  return `${clausola} (media ${e.value.toFixed(2)}${leagueTxt}), ${e.rank}° su ${e.eligible} arbitri idonei (${e.n} partite dirette)`;
+}
+function arbitroFactsForSide(match, side, venueLabel){
+  const arbitriEff = arbitriEffettivi();
+  const riga = arbitriEff.find(a => a.Match_ID === match.Match_ID && isArbitroNomeValido(a.Arbitro));
+  if (!riga) return [];
+  const allRanks = rankArbitriFacts(DB.matchLog, arbitriEff, DB.calendar);
+  const nomeKey = titleCaseArbitro(riga.Arbitro);
+  const entries = allRanks[nomeKey];
+  if (!entries || !entries.length) return [];
+  const latoWanted = side === 'home' ? 'casa' : 'trasferta';
+  return entries
+    .filter(e => e.lato === 'comune' || e.lato === latoWanted)
+    .map(e => ({
+      tag: 'Arbitro',
+      icon: metricIcon('arbitro'),
+      text: arbitroFactTextV2(e, nomeKey),
+      rank: e.rank, eligible: e.eligible,
+    }));
+}
+
+// ---------------------------------------------------------------------------
+// FATTI LINEA GOL — richiesto da Marco, 24/10: stesso principio della "linea
+// ricorrente" già usata su Tiri/SOT/Falli/Cartellini/Corner (lineFacts), qui
+// applicato ai gol fatti/subiti/totali-partita, nel venue reale della
+// partita, campione minimo 3. Deliberatamente senza il filtro "linea vicina
+// alla media di lega": le linee gol (0.5/1.5/2.5/3.5) sono mercati standard
+// di per sé significativi.
+// ---------------------------------------------------------------------------
+function goalLineFactsForSide(teamId, venue, venueLabel){
+  const raw = computeGoalLineFacts(DB.calendar, teamId, venue, venueLabel);
+  // Rank/eligible fittizi 1/1 solo per compatibilità col rendering esistente
+  // (badge/ordinamento): non è un rank tra squadre, è "sempre sopra/sotto"
+  // per QUESTA squadra nel suo campione — niente "eleggibili" da contare.
+  return raw.map(f => ({
+    tag: 'Linea gol',
+    icon: metricIcon('linea gol'),
+    text: `${f.txt.charAt(0).toUpperCase()}${f.txt.slice(1)}`,
+    lineDirection: /^over\b/i.test(f.txt) ? 'over' : /^under\b/i.test(f.txt) ? 'under' : null,
+    rank: 1, eligible: 1,
+  }));
+}
+
+// Cache dell'ultimo render dei Fatti salienti (richiesta Marco 26/10: scaricare
+// un Excel dei Fatti salienti con nome del match) — evita di ricalcolare tutto
+// al clic sul bottone: il bottone legge semplicemente l'ultimo match/home/away
+// già calcolati da renderNotableFactsPanel per la partita in vista.
+let factsXlsCache = null;
+// Registro dei _jump di questo render, indicizzato: l'onclick nel markup
+// porta solo un indice (niente apici/virgolette da scappare dentro HTML
+// generato da template string), scnJumpToFact lo risolve e dispatcha in
+// base a f._jump.tipo (porting dal pannello equivalente di UCL, 09/12/2026).
+let _scnFactJumps = [];
+function renderNotableFactsPanel(match){
+  _pCache = {}; _roleCache = {}; _leagueMetricCache = {}; // reset cache per questo render
+  _scnFactJumps = [];
+
+  function sideFacts(teamId, venue, oppTeamId, oppVenue, venueLabel, side){
+    let facts = [
+      ...computeTeamFacts(teamId, venue, venueLabel, oppTeamId, oppVenue),
+      ...computeDuelFacts(teamId, venue, venueLabel),
+      ...computeStreakFacts(teamId, venue, venueLabel),
+      ...computePlayerVsOpponentFacts(teamId, venue, oppTeamId, oppVenue, venueLabel),
+      ...computePlayerStandoutFacts(teamId, venue, venueLabel),
+      ...computePlayerAbsoluteFacts(teamId, venue, venueLabel),
+    ];
+    // Filtro "Titolare" dello Scanner (porting da UCL, 09/12/2026): con
+    // "tutti" (valore vuoto, default) i fatti salienti restano tutti,
+    // invariati. Con un filtro attivo, i fatti che nominano un giocatore
+    // specifico (Giocatore · ruolo / Giocatore · Serie A — gli altri fatti
+    // sono a livello di squadra/ruolo generico, non riguardano un giocatore
+    // nominato) vengono esclusi se quel giocatore non rispetta il filtro
+    // nella formazione salvata per questa partita — stessa logica/stessi
+    // stati (Y/Yh/N/U) già usata per filtrare la tabella. Solo qui in
+    // scanner.html: questo controllo (#scnFTit) non esiste in index.html,
+    // quindi lì il filtro è sempre "nessuno" e i fatti restano la stessa,
+    // identica replica di prima.
+    const titEl = document.getElementById('scnFTit');
+    const titVal = titEl ? titEl.value : '';
+    if (titVal) {
+      facts = facts.filter(f => {
+        if (!f._playerId) return true; // fatto non legato a un giocatore specifico
+        const st = lineupState({ match, player: { Team_ID_Rif: teamId, Player_ID: f._playerId } });
+        if (titVal === 'tit') return st === 'Y' || st === 'Yh';
+        if (titVal === 'conf') return st === 'Y';
+        if (titVal === 'notN') return st !== 'N';
+        return true;
+      });
+    }
+    facts.sort((a, b) => Math.min(a.rank, a.eligible + 1 - a.rank) - Math.min(b.rank, b.eligible + 1 - b.rank));
+    const top = facts.slice(0, 8);
+    // Ordine di lettura logico (richiesta Marco, 25/10): raggruppa per
+    // categoria invece di mischiarle per sola estremità del rank. NON
+    // cambia quali fatti sono selezionati (resta lo slice sopra), solo
+    // l'ordine con cui compaiono — dentro ogni categoria resta l'ordine
+    // di estremità già calcolato (sort stabile).
+    const FACT_CATEGORY_ORDER = {
+      'Squadra': 0, 'Confronto diretto': 0, 'Serie': 0,
+      'Matchup ruolo': 1,
+      'Giocatore · Serie A': 2, 'Giocatore · ruolo': 2,
+    };
+    top.sort((a, b) => (FACT_CATEGORY_ORDER[a.tag] ?? 9) - (FACT_CATEGORY_ORDER[b.tag] ?? 9));
+    // Arbitro e linee gol: aggiunti DOPO il taglio agli 8 fatti più estremi
+    // (sono rilevanti di per sé, non competono sullo stesso criterio di
+    // estremità rank — sempre visibili quando presenti, senza spiazzare gli
+    // 8 fatti principali).
+    return [...top, ...arbitroFactsForSide(match, side, venueLabel), ...goalLineFactsForSide(teamId, venue, venueLabel)];
+  }
+
+  const home = sideFacts(match.Home_ID, 'HOME', match.Away_ID, 'AWAY', 'in casa', 'home');
+  const away = sideFacts(match.Away_ID, 'AWAY', match.Home_ID, 'HOME', 'in trasferta', 'away');
+  factsXlsCache = { match, home, away };
+
+  function list(teamName, facts){
+    if (!facts.length) return `<div class="subtle">Nessun rank ancora affidabile (campione insufficiente su tutte le metriche).</div>`;
+    return `<ul class="facts-list" style="margin:0;padding-left:16px;list-style:none;">${facts.map(f => {
+      // Arbitro/Linea gol non sono rank comparativi tra squadre: nessun badge
+      // di posizione "1°/ultimo", solo l'icona della metrica.
+      // Badge di rank mostrato anche per Arbitro (è un rank comparativo vero,
+      // tra arbitri) — richiesto da Marco, 24/10. Solo Linea gol resta senza
+      // badge: è una frequenza "sempre sopra/sotto" per quella squadra, non
+      // un confronto rank tra squadre (quello è il fatto "media gol vs lega",
+      // tag Squadra, che il badge lo mostra già di default).
+      const isNonRank = f.tag === 'Linea gol';
+      const badge = isNonRank
+        ? `<span style="display:inline-flex;align-items:center;gap:5px;min-width:50px;">${goalLineDirectionBadge(f.lineDirection)}<span style="display:inline-flex;color:var(--text-2);">${f.icon || ''}</span></span>`
+        : factBadge(f.rank, f.eligible, f.icon || '');
+      const tip = isNonRank ? '' : ` title="Posizione ${f.rank}° su ${f.eligible}"`;
+      // Clic-per-filtrare (porting da UCL, 09/12/2026): un fatto con _jump
+      // valorizzato diventa un link che isola quella giocata nella tabella
+      // dello Scanner.
+      let testo = f.text;
+      if (f._jump) {
+        const idx = _scnFactJumps.length;
+        _scnFactJumps.push(f._jump);
+        testo = `<a href="javascript:void(0)" onclick="scnJumpToFact(${idx})" style="color:inherit;text-decoration:none;cursor:pointer;" title="Clic per filtrare la tabella su questa giocata">${f.text} <span style="color:var(--accent);">▸ filtra tabella</span></a>`;
+      }
+      return `<li style="margin-bottom:5px;"><span${tip}>${badge}</span> <span class="tag-inline">[${f.tag}]</span> ${testo}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  return `
+    <div class="panel" style="margin-top:28px;">
+      <h2>Fatti salienti <span class="tag" style="flex:1;">rank più estremi (vicini a 1° o all'ultimo posto), squadra e giocatore, sempre nel venue reale della partita</span>
+        <button type="button" class="facts-xls-btn" onclick="exportFactsXlsx()" title="Scarica Excel dei Fatti salienti di questa partita" aria-label="Scarica Excel dei Fatti salienti di questa partita"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg><span>Excel</span></button>
+        <button type="button" class="panel-collapse-btn" onclick="togglePanelCollapse('facts')" id="panelBtn-facts" title="${panelCollapseState.facts ? 'Espandi il pannello Fatti salienti' : 'Minimizza il pannello Fatti salienti'}" aria-label="${panelCollapseState.facts ? 'Espandi il pannello Fatti salienti' : 'Minimizza il pannello Fatti salienti'}" aria-expanded="${panelCollapseState.facts ? 'false' : 'true'}">${panelCollapseState.facts ? '+' : '&minus;'}</button>
+      </h2>
+      <div id="panelBody-facts" style="${panelCollapseState.facts ? 'display:none;' : ''}">
+        <div class="body" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+          <div><div style="margin-bottom:6px;font-weight:600;"><span style="color:var(--accent);">${match.Home}</span> <span class="subtle">— Casa</span></div>${list(match.Home, home)}</div>
+          <div><div style="margin-bottom:6px;font-weight:600;"><span style="color:var(--accent);">${match.Away}</span> <span class="subtle">— Trasferta</span></div>${list(match.Away, away)}</div>
+        </div>
+        <div class="body" style="padding-top:0;">
+          <div class="subtle">Rank provvisori (X°/Y eleggibili): con solo ${DB.calendar.filter(c => c.Stato === 'CONCLUSA').length} partite giocate su ${DB.calendar.length}, non tutte le squadre/giocatori hanno ancora campione sufficiente — mostrato solo dove almeno 6 sono confrontabili. Cambierà nel corso della stagione. I fatti sui ruoli sono mostrati solo se l'avversario reale di questa partita ha davvero giocatori attivi in quel ruolo. A livello di singolo giocatore vengono mostrati solo i primati (mai gli "ultimi posti") — un rank basso ha senso solo letto a livello di squadra.</div>
+          <div class="subtle" style="margin-top:7px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <strong style="color:var(--text-2);font-weight:600;">Rank:</strong>
+            ${factsRankBadgeV2(1,6)} 1° · ${factsRankBadgeV2(2,6)} 2° · ${factsRankBadgeV2(3,6)} 3° · ${factsRankBadgeV2(4,6)} terzultimo · ${factsRankBadgeV2(5,6)} penultimo · ${factsRankBadgeV2(6,6)} ultimo
+          </div>
+          <div class="subtle" style="margin-top:7px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <strong style="color:var(--text-2);font-weight:600;">Metriche:</strong>
+            ${metricIcon('tiri')} tiri · ${metricIcon('tiri in porta')} tiri in porta · ${metricIcon('falli')} falli · ${metricIcon('cartellini')} cartellini · ${metricIcon('corner')} corner · ${metricIcon('arbitro')} arbitro · ${metricIcon('gol')} gol vs lega · ${metricIcon('linea gol')} linea gol · ${metricIcon('serie')} serie
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function stripHtmlForXls(s){
+  return String(s || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+}
+function factsXlsRows(teamName, venueLabel, facts){
+  return facts.map(f => [
+    teamName,
+    venueLabel,
+    f.tag,
+    stripHtmlForXls(f.text),
+    f.tag === 'Linea gol' ? '' : `${f.rank}°/${f.eligible}`,
+  ]);
+}
+function exportFactsXlsx(){
+  if (typeof XLSX === 'undefined') { alert('Libreria Excel non caricata: controlla la connessione e riprova.'); return; }
+  if (!factsXlsCache) { alert('Nessun fatto salienti ancora calcolato per questa partita.'); return; }
+  const { match, home, away } = factsXlsCache;
+  const aoa = [
+    ['Squadra', 'Venue', 'Categoria', 'Fatto', 'Rank'],
+    ...factsXlsRows(match.Home, 'Casa', home),
+    ...factsXlsRows(match.Away, 'Trasferta', away),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 18 }, { wch: 11 }, { wch: 20 }, { wch: 120 }, { wch: 10 }];
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: 4 } }) };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Fatti salienti');
+  const p2 = n => String(n).padStart(2, '0');
+  const now = new Date();
+  const day = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+  const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  XLSX.writeFile(wb, `fatti_salienti_${slug(match.Home)}-${slug(match.Away)}_${day}.xlsx`);
+}
+
+// Clic su un fatto "Matchup ruolo" nel pannello Fatti salienti dello Scanner
+// (porting da UCL, 09/12/2026): isola quel mercato nei checkbox, filtra sul
+// venue della squadra che sfrutta il dato, imposta il ruolo e rilancia la
+// scansione — stessa identica azione del vecchio scnJumpToStat, qui
+// riattaccata ai fatti generati dalla replica di renderNotableFactsPanel.
+const FACT_LABEL_TO_MERCATO = {
+  'tiri': 'TIRI', 'tiri in porta': 'TIRI_IN_PORTA', 'falli': 'FALLI_COMMESSI',
+  // 'falli': usato dai fatti "Matchup ruolo" (roleMetrics in computeTeamFacts/
+  // computePlayerVsOpponentFacts). 'falli commessi': stessa mercato, ma è
+  // l'etichetta usata da PLAYER_METRICS nei fatti "Giocatore" — senza questa
+  // chiave separata il lookup fallirebbe silenziosamente e il fatto non
+  // sarebbe cliccabile (stesso bug trovato e corretto in UCL, 09/12/2026).
+  'falli commessi': 'FALLI_COMMESSI',
+  'falli subiti': 'FALLI_SUBITI', 'cartellini': 'CARTELLINO',
+};
+function scnSetCriterioMediaMinN2(){
+  // Criterio "Media venue > Linea" (non Hit rate) e campione minimo 2, lo
+  // stesso minSample con cui i fatti salienti sono calcolati (venue
+  // HOME/AWAY, mai TOTALE).
   const crit = document.getElementById('scnCriterio');
   crit.value = 'MEDIA';
   crit.dispatchEvent(new Event('change'));
-  const minN = document.getElementById('scnMinN');
-  minN.value = String(FATTI_RUOLO_MIN_SAMPLE_VENUE); // esattamente la soglia dei fatti: Serie A 2, UCL 1
-  setScnJumpRole(ruolo);
-  runScanGiornata();
+  document.getElementById('scnMinN').value = '2';
+}
+
+// Dispatcher unico: ogni fatto cliccabile registra il proprio _jump in
+// _scnFactJumps al momento del render, l'onclick passa solo l'indice — qui
+// si decide cosa fare in base a j.tipo. Un _jump senza `tipo` è il formato
+// storico "Matchup ruolo" (label/ruolo/teamId/venueSide).
+function scnJumpToFact(idx){
+  const j = _scnFactJumps[idx];
+  if (!j) return;
+  if (j.tipo === 'SQUADRA') {
+    scnJumpSquadra(j);
+  } else if (j.tipo === 'GIOCATORE') {
+    scnJumpGiocatore(j);
+  } else {
+    scnJumpRuoloMatchup(j);
+  }
   document.getElementById('scnTable').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function scnOppRankBlock(teamName, venueWord, matchLog, rosters, teams, teamIdInFocus, opponentName, opponentId, opponentVenueLetter){
-  // Stessi criteri di Fatti salienti (index.html): vedi fattiRuoloVsAvversario() in engine.js.
-  // Solo i fatti "più" (l'avversario concede molto al ruolo): quelli "meno" non suggeriscono giocate Over.
-  // Dal 25/10 fattiRuoloVsAvversario filtra già a monte i fatti senza un vero
-  // incrocio a doppio estremo (teamIdInFocus NON tra le prime 3 di lega in
-  // produzione per quel ruolo/metrica/venue): qui non resta che mostrarlo,
-  // non c'è più nulla da escludere oltre al filtro .top già presente.
-  const top = fattiRuoloVsAvversario(matchLog, rosters, teamIdInFocus, opponentId, opponentVenueLetter).filter(r => r.top).slice(0, 8);
-  if (!top.length) return { teamName, venueWord, lines: [] };
-  const oppVenueWord = opponentVenueLetter === 'H' ? 'in casa' : 'in trasferta';
-  const teamVenueWord = venueWord === 'casa' ? 'in casa' : 'in trasferta';
-  const focusVenueSide = venueWord === 'casa' ? 'HOME' : 'AWAY';
-  const attVenueLetter = opponentVenueLetter === 'H' ? 'A' : 'H'; // venue reale di teamIdInFocus, l'opposto dell'avversario
-  const attSegmento = attVenueLetter === 'H' ? 'HOME' : 'AWAY';
-  const lines = top.map(r => {
-    const ruoloPlur = SCN_ROLE_PLURAL[r.ruolo] || r.ruolo;
-    const verbo = SCN_METRIC_VERBO[r.metricKey] || 'producono';
-    const subitoNoun = SCN_METRIC_SUBITO[r.metricKey] || r.metricLabel;
-    // Confronto: l'avversario contro le altre squadre della lega nello stesso campo.
-    const altre = r.totale - 1;
-    const n = r.top ? r.sotto : r.sopra; // quante altre squadre hanno un valore strettamente inferiore (piu') / superiore (meno)
-    const confronto = `${r.top ? 'più' : 'meno'} che contro ${n >= altre ? 'qualsiasi altra squadra' : `${n} delle altre ${altre} squadre`} della lega ${oppVenueWord}`;
-    // Scomposizione per lato (Lato_Campo), richiesta Marco 25/10: solo numeri
-    // grezzi del totale che già sostiene il fatto, mai un secondo rank — vedi
-    // commento su roleConcessionsSideBreakdown() in engine.js. r.lato è null
-    // per ruoli non larghi, campione sotto soglia, o dataset senza Lato_Campo
-    // (es. UCL finché non avrà quella colonna): in quel caso non si aggiunge nulla.
-    const latoTxt = r.lato ? ` (${r.lato.totale} ${r.metricLabel} totali: ${r.lato.sinistra} da sinistra, ${r.lato.destra} da destra${r.lato.centro ? `, ${r.lato.centro} centro` : ''})` : '';
-    // Rank dell'AVVERSARIO reso esplicito col suo nome (richiesta Marco 25/10:
-    // "devi dire che Lecce prima per falli subiti da centrali" — non lasciare
-    // il "1°/20" subito dopo la frase sulla squadra che attacca, ambiguo su chi
-    // dei due sia 1°).
-    const oppRankTxt = `<b>${escAttr(opponentName)}</b> è <b>${r.rank}°</b> su ${r.totale} squadre idonee per ${subitoNoun} da ${ruoloPlur} ${oppVenueWord} (${fmt(r.value,2)} vs ${fmt(r.mediaLega,2)} di media).`;
-    // Rank della squadra in focus sul lato PRODUZIONE, stesso ruolo/metrica nel
-    // proprio venue reale — è il secondo lato dell'incrocio a doppio estremo
-    // già garantito dal filtro in fattiRuoloVsAvversario (prodRank<=3), qui
-    // solo mostrato. Stesso lessico/logica di roleFavorabilityTxt() in
-    // index.html (richiesta Marco 26/10, "stessa cosa di fatti salienti"):
-    // nome squadra che sfrutta, rank di produzione, lato campo prodotto, e
-    // verdetto favorevole/sfavorevole. Qui è sempre "favorevole" perché il
-    // filtro a monte richiede già prodRank<=3, più stretto del terzile usato
-    // come soglia favorevole in roleFavorabilityTxt — non serve ricalcolarlo.
-    // r.metricKey ('Tiri'/'Tiri_in_porta'/'Falli_commessi') è già il nome
-    // della colonna grezza nel match log, stesso riuso di PROD_RAW_COL.
-    const latoProd = roleProductionSideBreakdown(matchLog, teamIdInFocus, attSegmento, r.ruolo, r.metricKey);
-    const latoProdTxt = latoProd ? ` (${latoProd.totale} ${r.metricLabel} totali: ${latoProd.sinistra} da sinistra, ${latoProd.destra} da destra${latoProd.centro ? `, ${latoProd.centro} centro` : ''})` : '';
-    const prodRankTxt = ` <b>${escAttr(teamName)}</b> è la squadra giusta per sfruttarlo: è <b>${r.prodRank}°</b> su ${r.prodEligible} di lega per ${r.metricLabel} nel ruolo ${r.ruolo.toLowerCase()}${latoProdTxt} — incrocio <b>favorevole</b> a ${escAttr(teamName)}.`;
-    const testo = `Contro ${escAttr(opponentName)} ${oppVenueWord}, <b>${ruoloPlur}</b> ${verbo} ${confronto}. ${oppRankTxt}${prodRankTxt}${latoTxt}`;
-    return `<a href="javascript:void(0)" onclick="scnJumpToStat('${r.metricKey}','${focusVenueSide}','${r.ruolo}')" style="color:inherit;text-decoration:none;cursor:pointer;" title="Clic per filtrare la tabella su questa squadra, questo ruolo e questa statistica">${testo} <span style="color:var(--accent);">▸ filtra tabella</span></a>`;
-  });
-  return { teamName, venueWord, lines };
+
+// Fatti "Matchup ruolo" (formato storico: label/ruolo/venueSide) — isola il
+// mercato GIOCATORE, il venue e il ruolo.
+function scnJumpRuoloMatchup(j){
+  const mercato = FACT_LABEL_TO_MERCATO[j.label];
+  if (!mercato) return;
+  document.getElementById('scnTipo').value = 'GIOCATORE';
+  scnApplyTipoVisibility();
+  document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = (chk.value === mercato); });
+  document.querySelector(`.scnFVenueRad[value="${j.venueSide}"]`).checked = true;
+  updateScnVenueLabel();
+  document.getElementById('scnFText').value = '';
+  scnSetCriterioMediaMinN2();
+  setScnJumpRole(j.ruolo);
+  runScanGiornata();
+}
+
+// Fatti "Squadra"/"Confronto diretto" — isola il mercato SQUADRA e il venue:
+// nessun ruolo/giocatore coinvolto, quindi azzera qualunque filtro
+// ruolo/titolare rimasto da una ricerca precedente.
+function scnJumpSquadra(j){
+  document.getElementById('scnTipo').value = 'SQUADRA';
+  scnApplyTipoVisibility();
+  document.querySelectorAll('.scnMercatoSquadraChk').forEach(chk => { chk.checked = (chk.value === j.mercato); });
+  document.querySelector(`.scnFVenueRad[value="${j.venueSide}"]`).checked = true;
+  updateScnVenueLabel();
+  // Nome della squadra giusta: per i fatti "concessi"/"subiti" è
+  // l'AVVERSARIO reale (quello che produce il dato sfruttabile), già
+  // risolto a monte in squadraJumpTarget — qui serve solo a isolare la riga
+  // esatta nella tabella, invece di mostrare tutte le squadre con quel
+  // mercato/venue.
+  document.getElementById('scnFText').value = j.teamName || '';
+  document.querySelectorAll('.scnFRuoloChk').forEach(chk => { chk.checked = false; });
+  setScnJumpRole(null);
+  scnSetCriterioMediaMinN2();
+  runScanGiornata();
+}
+
+// Fatti "Giocatore" (standout di ruolo o assoluto di lega): isola il mercato
+// GIOCATORE, venue e ruolo come nel Matchup ruolo, più il nome in #scnFText
+// per puntare esattamente a quella riga.
+function scnJumpGiocatore(j){
+  const mercato = j.mercato;
+  if (!mercato) return;
+  document.getElementById('scnTipo').value = 'GIOCATORE';
+  scnApplyTipoVisibility();
+  document.querySelectorAll('.scnMercatoChk').forEach(chk => { chk.checked = (chk.value === mercato); });
+  document.querySelector(`.scnFVenueRad[value="${j.venueSide}"]`).checked = true;
+  updateScnVenueLabel();
+  document.getElementById('scnFText').value = j.nome || '';
+  scnSetCriterioMediaMinN2();
+  setScnJumpRole(j.ruolo);
+  runScanGiornata();
 }
 
 function renderScnRolesPanel(){
   const panel = document.getElementById('scnRolesPanel');
   if (!DB) return;
-  // Con le checkbox multi-partita (26/10) il pannello "Ruoli scoperti" resta
-  // comunque per UNA partita alla volta (il confronto casa/avversario non ha
-  // senso su più gare insieme): serve selezionarne esattamente una.
+  // Pannello "Fatti salienti": stessa, identica replica del Match-up Engine
+  // (index.html, renderNotableFactsPanel) — vale per UNA partita alla volta
+  // (il confronto casa/avversario non ha senso su più gare insieme): serve
+  // selezionarne esattamente una.
   const matchesScelte = getCheckedValues('.scnMatchChk');
   if (matchesScelte.length !== 1) {
     panel.innerHTML = matchesScelte.length === 0
-      ? '<div class="subtle">Seleziona esattamente una partita (hai "tutte" selezionato) per vedere i fatti salienti di ruolo delle due squadre.</div>'
-      : '<div class="subtle">Seleziona esattamente una partita (ne hai selezionate più di una) per vedere i fatti salienti di ruolo delle due squadre.</div>';
+      ? '<div class="subtle">Seleziona esattamente una partita (hai "tutte" selezionato) per vedere i Fatti salienti.</div>'
+      : '<div class="subtle">Seleziona esattamente una partita (ne hai selezionate più di una) per vedere i Fatti salienti.</div>';
     return;
   }
   const matchId = matchesScelte[0];
   const g = Number(document.getElementById('scnGiornata').value);
   const match = DB.calendar.find(m => m.Giornata === g && m.Match_ID === matchId);
   if (!match) { panel.innerHTML = '<div class="subtle">Partita non trovata.</div>'; return; }
-  const teams = [...new Set(DB.matchLog.map(r => r.Team_ID))];
-  const blockHome = scnOppRankBlock(match.Home, 'casa', DB.matchLog, DB.rosters, teams, match.Home_ID, match.Away, match.Away_ID, 'A');
-  const blockAway = scnOppRankBlock(match.Away, 'trasferta', DB.matchLog, DB.rosters, teams, match.Away_ID, match.Home, match.Home_ID, 'H');
-
-  function renderSide(block, sideKey){
-    if (!block.lines.length) return `<div style="font-weight:700;margin-bottom:4px;font-size:12px;">${escAttr(block.teamName)} <span class="subtle">(${block.venueWord})</span></div><div class="subtle">Nessun ruolo idoneo risulta scoperto dall'avversario in classifica.</div>`;
-    const visible = block.lines.slice(0, 2);
-    const rest = block.lines.slice(2);
-    const visibleHtml = visible.map(l => `<div class="subtle" style="line-height:1.5;margin-bottom:5px;">${l}</div>`).join('');
-    const restHtml = rest.map(l => `<div class="subtle" style="line-height:1.5;margin-bottom:5px;">${l}</div>`).join('');
-    const toggle = rest.length
-      ? `<div id="scnRolesMore_${sideKey}" style="display:none;">${restHtml}</div>
-         <button type="button" onclick="scnToggleMore('${sideKey}')" id="scnRolesMoreBtn_${sideKey}" style="background:none;border:none;color:var(--accent);font-size:11px;cursor:pointer;padding:0;text-decoration:underline;">mostra altri ${rest.length} ▾</button>`
-      : '';
-    return `<div style="font-weight:700;margin-bottom:6px;font-size:12px;">${escAttr(block.teamName)} <span class="subtle">(${block.venueWord})</span></div>${visibleHtml}${toggle}`;
-  }
-
-  panel.innerHTML = `
-    <div style="font-weight:600;margin-bottom:10px;font-size:13.5px;">Ruoli dove l'avversario di questa partita è scoperto, nella classifica di tutta la stagione</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
-      <div>${renderSide(blockHome, 'home')}</div>
-      <div>${renderSide(blockAway, 'away')}</div>
-    </div>
-    <div class="subtle" style="margin-top:10px;font-size:11.5px;">Mostrato solo per i ruoli che la squadra schiera davvero in rosa. Lo storico diretto tra le due squadre di questa partita non esiste ancora: nel girone unico ci si affronta una sola volta per venue.</div>`;
-}
-function scnToggleMore(sideKey){
-  const more = document.getElementById('scnRolesMore_' + sideKey);
-  const btn = document.getElementById('scnRolesMoreBtn_' + sideKey);
-  const open = more.style.display !== 'none';
-  more.style.display = open ? 'none' : 'block';
-  const n = more.children.length;
-  btn.textContent = open ? `mostra altri ${n} ▾` : 'mostra meno ▴';
+  panel.innerHTML = renderNotableFactsPanel(match);
 }
 
 function fmt(v, d=2){
@@ -2352,7 +3353,7 @@ function updateScnVenueLabel(){
 document.querySelectorAll('.scnFVenueRad').forEach(r => r.addEventListener('change', () => { updateScnVenueLabel(); renderScan(); }));
 document.getElementById('scnFText').addEventListener('input', renderScan);
 document.querySelectorAll('.scnFCVChk').forEach(chk => chk.addEventListener('change', () => { updateMsDropLabel('scnFCVDrop','Consistenza','.scnFCVChk'); renderScan(); }));
-document.getElementById('scnFTit').addEventListener('change', renderScan);
+document.getElementById('scnFTit').addEventListener('change', () => { renderScan(); renderScnRolesPanel(); });
 document.querySelectorAll('.scnFHitChk').forEach(chk => chk.addEventListener('change', () => { updateMsDropLabel('scnFHitDrop','Hit venue','.scnFHitChk'); renderScan(); }));
 document.querySelectorAll('.scnFHitStagChk').forEach(chk => chk.addEventListener('change', () => { updateMsDropLabel('scnFHitStagDrop','Hit stag.','.scnFHitStagChk'); renderScan(); }));
 document.querySelectorAll('.scnFEdgeChk').forEach(chk => chk.addEventListener('change', () => { updateMsDropLabel('scnFEdgeDrop','Edge','.scnFEdgeChk'); renderScan(); }));
