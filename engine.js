@@ -629,6 +629,14 @@ function computeTeamMatchTotals(matchLog, teamId, segmento, calendar) {
     const cornerByMatch = {};
     for (const c of teamCornerMatches(calendar, teamId, segmento)) cornerByMatch[c.Match_ID] = c.Corner;
     for (const m of result) m.Corner = cornerByMatch[m.Match_ID] != null ? cornerByMatch[m.Match_ID] : null;
+    // Gol (richiesta Marco, 12/12/2026): mercato "Over squadra" nello Scanner,
+    // stesso principio del Corner qui sopra — letto da CALENDAR (Home_Score/
+    // Away_Score via teamGoalMatches), non da MATCH_LOG. Nota: come il Corner,
+    // resta null per una partita CONCLUSA che non abbia righe in MATCH_LOG
+    // (limite preesistente, non introdotto qui).
+    const golByMatch = {};
+    for (const g of teamGoalMatches(calendar, teamId, segmento)) golByMatch[g.Match_ID] = g.fatti;
+    for (const m of result) m.Gol = golByMatch[m.Match_ID] != null ? golByMatch[m.Match_ID] : null;
   }
   return result;
 }
@@ -885,7 +893,11 @@ function teamGoalMatches(calendar, teamId, venue) {
     const isHome = r.Home_ID === teamId;
     const fatti = Number(isHome ? r.Home_Score : r.Away_Score);
     const subiti = Number(isHome ? r.Away_Score : r.Home_Score);
-    return { fatti, subiti, totale: fatti + subiti };
+    // Match_ID aggiunto (richiesta Marco, 12/12/2026): serve a
+    // computeTeamMatchTotals per agganciare il Gol al resto dei totali-partita
+    // (Tiri/Falli/...), stesso principio già usato per Corner — non rompe i
+    // chiamanti esistenti che leggono solo fatti/subiti/totale.
+    return { Match_ID: r.Match_ID, fatti, subiti, totale: fatti + subiti };
   });
 }
 // Testo diretto, comparativo e immediatamente comprensibile — richiesto da
