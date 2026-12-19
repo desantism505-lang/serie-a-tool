@@ -2070,6 +2070,15 @@ function arbitroFactsForSide(match, side, venueLabel){
       icon: metricIcon('arbitro'),
       text: arbitroFactTextV2(e, nomeKey),
       rank: e.rank, eligible: e.eligible,
+      // Click-to-filter sul mercato GOL (richiesta Marco, 19/12/2026): il
+      // fatto Arbitro su Gol_Medi riguarda i gol complessivi della partita
+      // (non una squadra in particolare), quindi punta alla stessa riga
+      // "Totale partita" già isolata dal fatto "Linea gol"/venueSide ''
+      // (vedi goalLineFactsForSide sopra) — stessa identità di riga, due
+      // fatti diversi che ora convergono sullo stesso filtro in tabella.
+      _jump: e.col === 'Gol_Medi'
+        ? { tipo: 'SQUADRA', mercato: 'GOL', venueSide: '', teamName: `${match.Home} + ${match.Away}` }
+        : null,
     }));
 }
 
